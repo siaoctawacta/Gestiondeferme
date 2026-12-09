@@ -9,7 +9,7 @@ import { randomInt } from 'crypto';
 import type { Request, Response } from 'express';
 import QRCode from 'qrcode';
 import type { TokenStage } from '../access/access-token';
-import { MANDATORY_2FA_ROLES } from '../access/roles';
+import { mustHaveTwoFactor } from '../access/roles';
 import { AuthService } from './auth.service';
 import { decrypt, encrypt, hashBackupCode } from './crypto';
 import { verifyPassword } from './password';
@@ -161,7 +161,7 @@ export class TwoFactorService {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
-    if (MANDATORY_2FA_ROLES.includes(user.role)) {
+    if (mustHaveTwoFactor(user)) {
       throw new ForbiddenException(
         'La double authentification est obligatoire pour ce rôle',
       );

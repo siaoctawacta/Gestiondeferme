@@ -231,8 +231,9 @@ SEED_ADMIN_EMAIL=moi@exemple.com DEMO_PASSWORD='10 caractères minimum' npm run 
   (`docker-compose.yml` transmet `SEED_ADMIN_EMAIL`, `DEMO_PASSWORD` et `ALLOW_DEMO_SEED` ; `-e` les remplace pour cette commande.)
 - **Comptes** : un par rôle, `<rôle>@kpalime.demo`, tous avec `DEMO_PASSWORD` : `super.admin`, `proprietaire`, `directeur.ferme`,
   `resp.avicole`, `resp.porcin`, `veterinaire`, `resp.stock`, `comptable`, `commercial`, `agent.elevage`, `magasinier`, `auditeur`.
-  Les quatre rôles à double authentification obligatoire (Super admin, Propriétaire, Directeur, Comptable) l'activent à leur première
-  connexion. « Kodjo A. » est lié au compte `agent.elevage`, « Dr Koffi » au compte `veterinaire` (voir leurs tâches).
+  Démo simple : ces 12 comptes se connectent avec l'e-mail et le mot de passe seulement, **sans double authentification**, même les
+  quatre rôles où elle est obligatoire (Super admin, Propriétaire, Directeur, Comptable). Cette dispense ne concerne que les comptes
+  créés par la démo ; tout compte réel de ces rôles l'active à sa première connexion. « Kodjo A. » est lié au compte `agent.elevage`, « Dr Koffi » au compte `veterinaire` (voir leurs tâches).
 - **Une seule fois** : relancer la commande ne change rien (« Données de démonstration déjà chargées »). Un chargement interrompu, ou une
   ferme qui contient déjà des données (même des clients, fournisseurs, articles ou comptes `@kpalime.demo`), est **refusé** avec la marche à
   suivre : en développement `npm run demo:reset`, en production restaurer une sauvegarde ou recréer la base. Deux chargements simultanés ne
@@ -247,8 +248,8 @@ SEED_ADMIN_EMAIL=moi@exemple.com DEMO_PASSWORD='10 caractères minimum' npm run 
   ```
 
 - **Production** : la commande est refusée quand `NODE_ENV=production`, sauf `ALLOW_DEMO_SEED=1` (mot de passe de 16 caractères au moins).
-- **AVERTISSEMENT** : la démo crée **12 comptes au mot de passe partagé, dont un Super administrateur** (`super.admin@kpalime.demo`) sans
-  double authentification activée. Un bloc d'avertissement le rappelle à la fin de chaque chargement. Ne la chargez **jamais** sur une
+- **AVERTISSEMENT** : la démo crée **12 comptes au mot de passe partagé, dont un Super administrateur** (`super.admin@kpalime.demo`), tous **dispensés
+  de double authentification**. Un bloc d'avertissement le rappelle à la fin de chaque chargement. Ne la chargez **jamais** sur une
   installation accessible ; si elle l'a été, supprimez ces 12 comptes (Administration > Utilisateurs) avant tout usage réel.
 - Les dates sont relatives au jour du chargement (les dates de la maquette sont avancées du nombre de jours écoulés depuis le
   2026-11-14), donc les alertes, les jours de stock et les créances se lisent comme sur la maquette. Écarts avec la maquette, listés en tête de

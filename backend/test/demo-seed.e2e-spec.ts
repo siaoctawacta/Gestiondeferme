@@ -196,23 +196,27 @@ describe('Demo seed (e2e)', () => {
       );
     });
 
-    it('signs in with the demo password: the roles without a mandatory second factor get a session, the four others enrol first', async () => {
-      const mandatory = [
-        'SUPER_ADMIN',
-        'PROPRIETAIRE',
-        'DIRECTEUR_FERME',
-        'COMPTABLE',
-      ];
+    it('signs in every demo account with e-mail and password only, and leaves the second factor mandatory for real accounts', async () => {
       for (const role of ALL_ROLES) {
         const email = `${role.toLowerCase().replace(/_/g, '.')}@kpalime.demo`;
         const res = await request(app.getHttpServer() as App)
           .post('/api/auth/login')
           .send({ email, password: DEMO_PASSWORD })
           .expect(200);
-        const body = res.body as { accessToken?: string; setupToken?: string };
-        if (mandatory.includes(role)) expect(body.setupToken).toBeDefined();
-        else expect(body.accessToken).toBeDefined();
+        const body = res.body as {
+          accessToken?: string;
+          user?: { twoFactorMandatory: boolean };
+        };
+        expect(body.accessToken).toBeDefined();
+        expect(body.user?.twoFactorMandatory).toBe(false);
       }
+      // Only the twelve demo accounts are exempt: the seed administrator is not.
+      const exempt = await prisma.user.findMany({
+        where: { twoFactorExempt: true },
+        select: { email: true },
+      });
+      expect(exempt).toHaveLength(ALL_ROLES.length);
+      expect(exempt.every((u) => u.email.endsWith('@kpalime.demo'))).toBe(true);
     });
 
     it('links the employees to their users and the legal identity is set', async () => {

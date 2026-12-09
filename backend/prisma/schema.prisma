@@ -273,6 +273,8 @@ model User {
   totpSecretEnc        String?
   totpEnabledAt        DateTime?
   totpLastStep         Int?
+  /// Demo accounts only (set by the demo seed, never through the API): the role's mandatory second factor is waived.
+  twoFactorExempt      Boolean            @default(false)
   backupCodes          String[]
   lastLoginAt          DateTime?
   createdAt            DateTime           @default(now())

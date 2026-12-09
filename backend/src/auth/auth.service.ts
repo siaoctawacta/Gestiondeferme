@@ -8,7 +8,7 @@ import {
 import type { Request, Response } from 'express';
 import { AccessService } from '../access/access.service';
 import { permissionsFor } from '../access/permissions';
-import { ALL_FARMS_ROLES, MANDATORY_2FA_ROLES, Role } from '../access/roles';
+import { ALL_FARMS_ROLES, mustHaveTwoFactor, Role } from '../access/roles';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from './password';
@@ -29,9 +29,12 @@ export type LoginOutcome = 'full' | 'twoFactor' | 'twoFactorSetup';
 export function decideLoginOutcome(
   role: Role,
   totpEnabledAt: Date | null,
+  twoFactorExempt = false,
 ): LoginOutcome {
   if (totpEnabledAt) return 'twoFactor';
-  return MANDATORY_2FA_ROLES.includes(role) ? 'twoFactorSetup' : 'full';
+  return mustHaveTwoFactor({ role, twoFactorExempt })
+    ? 'twoFactorSetup'
+    : 'full';
 }
 
 export type LoginResult =
@@ -118,7 +121,11 @@ export class AuthService {
     // password must still win. When a second factor is required the failure
     // counter is NOT reset here (otherwise an attacker holding the password
     // could loop password + 4 guesses forever); `verify` resets it on success.
-    const outcome = decideLoginOutcome(user.role, user.totpEnabledAt);
+    const outcome = decideLoginOutcome(
+      user.role,
+      user.totpEnabledAt,
+      user.twoFactorExempt,
+    );
     const notLocked = {
       id: user.id,
       OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],

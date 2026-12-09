@@ -19,6 +19,8 @@ export interface SessionUser {
   email: string;
   role: string;
   twoFactorEnabled: boolean;
+  /** Sent by the API: the role demands a second factor and the account is not a demo one. */
+  twoFactorMandatory?: boolean;
 }
 
 export interface SessionPayload {

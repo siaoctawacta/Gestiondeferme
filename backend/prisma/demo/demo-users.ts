@@ -1,5 +1,5 @@
-// The legal identity of the farm and one demo user per role. The four roles whose second factor is mandatory enrol at
-// their first login (nothing to prepare here).
+// The legal identity of the farm and one demo user per role. The demo accounts are exempt from the mandatory second
+// factor (seed-demo sets `twoFactorExempt` on them): e-mail and password are enough to look around.
 import type { DemoContext } from './demo-client';
 
 /** `{role}@kpalime.demo`: the role in lower case with dots (AGENT_ELEVAGE -> agent.elevage). */

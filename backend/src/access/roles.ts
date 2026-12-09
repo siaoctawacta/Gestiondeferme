@@ -18,3 +18,13 @@ export const MANDATORY_2FA_ROLES: Role[] = [
   'DIRECTEUR_FERME',
   'COMPTABLE',
 ];
+
+/**
+ * Whether this user must enrol a second factor: the role demands it and the account is not a demo account
+ * (`twoFactorExempt` is only ever set by the demo seed).
+ */
+export const mustHaveTwoFactor = (user: {
+  role: Role;
+  twoFactorExempt?: boolean;
+}): boolean =>
+  MANDATORY_2FA_ROLES.includes(user.role) && user.twoFactorExempt !== true;

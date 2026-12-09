@@ -65,7 +65,7 @@ function TwoFactorCard() {
   const [busy, setBusy] = useState(false);
   if (!user) return null;
 
-  const mandatory = MANDATORY_2FA_ROLES.includes(user.role);
+  const mandatory = user.twoFactorMandatory ?? MANDATORY_2FA_ROLES.includes(user.role);
 
   const disable = async (e: FormEvent) => {
     e.preventDefault();

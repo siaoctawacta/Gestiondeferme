@@ -140,8 +140,8 @@ const WARNING = [
   '############################################################################',
   '# ATTENTION : COMPTES DE DÉMONSTRATION                                      #',
   '# 12 comptes <rôle>@kpalime.demo viennent d’être créés avec UN SEUL mot de  #',
-  '# passe, dont un SUPER ADMINISTRATEUR (super.admin@kpalime.demo) sans       #',
-  '# double authentification activée. Supprimez ces comptes avant tout usage   #',
+  '# passe, dont un SUPER ADMINISTRATEUR (super.admin@kpalime.demo), tous      #',
+  '# dispensés de double authentification. Supprimez-les avant tout usage      #',
   '# réel, ou ne chargez jamais la démo sur une installation accessible.       #',
   '############################################################################',
   '',
@@ -275,6 +275,11 @@ export async function runDemoSeed(): Promise<number> {
     await step('identité légale, utilisateurs', async () => {
       await seedLegalIdentity(ctx);
       await seedUsers(ctx, password);
+      // A simple demo: e-mail and password only, even for the roles whose second factor is otherwise mandatory.
+      await prisma.user.updateMany({
+        where: { id: { in: [...users.values()] } },
+        data: { twoFactorExempt: true },
+      });
     });
     await step('sites et bâtiments', () => seedPremises(ctx));
     const customers = await seedCustomers(ctx);
