@@ -229,23 +229,43 @@ export async function seedProduction(
       toIncubation: 0,
     });
   }
-  const eggs: [string, number, number, number][] = [
-    ['2026-10-18', 2490, 40, 250],
-    ['2026-10-19', 2530, 30, 0],
-    ['2026-10-20', 2455, 88, 0],
-    ['2026-10-21', 2510, 35, 300],
-    ['2026-10-22', 2480, 42, 0],
+  // Laying never stops: one entry a day from the 18th of the reference (27 days ago) to six days ago. The 250 eggs
+  // of the incubation below leave on the first of them.
+  const steady: [number, number][] = [
+    [2440, 36],
+    [2475, 41],
+    [2460, 33],
+    [2495, 38],
   ];
-  for (const [date, collected, broken, toIncubation] of eggs) {
+  for (let n = 27; n >= 6; n -= 1) {
+    const [collected, broken] = steady[n % steady.length];
     await post('/egg-production', {
       batchId: lots['LP-2026-03'],
-      date: ref(date),
+      date: ago(n),
+      collected,
+      broken,
+      toIncubation: n === 27 ? 250 : 0,
+    });
+  }
+  // The five entries of the reference screens are the last five days, up to yesterday: days ago, collected, broken,
+  // put in incubation.
+  const eggs: [number, number, number, number][] = [
+    [5, 2490, 40, 0],
+    [4, 2530, 30, 0],
+    [3, 2455, 88, 0],
+    [2, 2510, 35, 300],
+    [1, 2480, 42, 0],
+  ];
+  for (const [daysAgo, collected, broken, toIncubation] of eggs) {
+    await post('/egg-production', {
+      batchId: lots['LP-2026-03'],
+      date: ago(daysAgo),
       collected,
       broken,
       toIncubation,
     });
   }
-  // The 250 eggs put in incubation on the 18th: set in the incubator, candled a week later.
+  // The 250 eggs put in incubation on the 18th of the reference: set in the incubator, candled a week later.
   const incubation = await post('/incubations', {
     sourceBatchId: lots['LP-2026-03'],
     incubator: 'Couveuse 1200 œufs',

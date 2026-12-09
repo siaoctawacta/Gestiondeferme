@@ -27,7 +27,8 @@
 // Differences from the reference screens (the rules a user meets prevent an exact copy):
 //   - `Vaccination à venir` replaces the reference's `Vaccination en retard` (a planned act in the past would read late,
 //     the reference one is planned two days ahead); a real late vaccination and a late treatment are added.
-//   - 17 extra egg days of LP-2026-03 before the reference ones (FA-0309 sells 12 000 eggs): the Ponte total differs.
+//   - 17 extra egg days of LP-2026-03 before the reference ones (FA-0309 sells 12 000 eggs), and one egg entry a day
+//     up to yesterday (the five reference entries are the last five days): the Ponte total and dates differ.
 //   - Agro Provende SA owes 0, not 850 000: a supplier balance counts received purchases only.
 //   - « Rentabilité du mois » shows the current month, not October (the reference invoices are older).
 //   - Collecte des œufs is completed on the day the demo is loaded; the Pompe forage is due the day after the capture.
