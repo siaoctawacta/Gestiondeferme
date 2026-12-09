@@ -1,0 +1,32 @@
+# Production overlay: HTTPS in front of the stack (Caddy, automatic Let's Encrypt certificate).
+# Use it together with the base file, on a server whose DNS name already points to it:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Guide: docs/deploiement-lws.md
+services:
+  api:
+    environment:
+      # Two reverse proxies in front of the API: Caddy, then the nginx of the web container.
+      TRUST_PROXY: "2"
+
+  web:
+    # Only Caddy is published; the web container is reached on the compose network.
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      DOMAIN: "${DOMAIN:?DOMAIN is required, e.g. ferme.exemple.com (see .env.example)}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

@@ -377,6 +377,12 @@ relance ni scénario ignoré. Backend : `tsc` et eslint propres, 403 tests unita
 Les étapes d'installation de ce fichier (migrations, seed, démonstration, `dev.sh` et son option `--demo`) ont été exécutées ici ; ne l'ont **pas** été :
 Docker (pas de démon), un vrai Mac, Windows, une base hébergée.
 
+## Mise en production (VPS, HTTPS)
+
+`docker-compose.prod.yml` ajoute un proxy HTTPS (Caddy, certificat Let's Encrypt automatique) devant l'application, et
+`scripts/backup.sh` sauvegarde la base et les fichiers téléversés. Le guide pas à pas pour un VPS LWS est dans
+[docs/deploiement-lws.md](docs/deploiement-lws.md). Validé avec `docker compose config` seulement : jamais lancé sur un vrai serveur.
+
 ## Sauvegarde et restauration
 
 Trois choses à sauvegarder ensemble : la base PostgreSQL (toutes les données), le dossier des fichiers téléversés
