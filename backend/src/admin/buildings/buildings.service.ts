@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,6 +10,9 @@ import type { Prisma } from '../../generated/prisma/client';
 import { BuildingStatus, BuildingType } from '../../generated/prisma/enums';
 import type { ExportColumn } from '../../listing/export';
 import { ListQueryDto, orderBy } from '../../listing/list-query.dto';
+import { HerdLedgerService } from '../../herd/herd-ledger.service';
+import { OccupationRegistry } from '../../herd/occupation';
+import { occupationRate } from '../../indicators/indicators';
 import { PrismaService } from '../../prisma/prisma.service';
 import { containsInsensitive, orConflict } from '../../listing/list-helpers';
 import type { CreateBuildingDto, UpdateBuildingDto } from './buildings.dto';
@@ -54,18 +58,23 @@ export const BUILDING_COLUMNS: ExportColumn<BuildingItem>[] = [
   { header: 'Taux occ.', value: (b) => b.occupationRate },
 ];
 
+const TYPE_LOCKED = 'Ce bâtiment est occupé : son type ne peut pas changer';
 const SORTABLE = ['name', 'type', 'capacity', 'status', 'createdAt'];
 
 @Injectable()
 export class BuildingsService implements AuditableService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly occupation: OccupationRegistry,
+    private readonly ledger: HerdLedgerService,
+  ) {}
 
-  /**
-   * Animals currently housed per building. Slice 2 replaces this body with the
-   * herd ledger; until then every building is empty.
-   */
-  occupationOf(buildingIds: string[]): Promise<Map<string, number>> {
-    return Promise.resolve(new Map(buildingIds.map((id) => [id, 0])));
+  /** Animals currently housed per building, summed over every registered source (lots, individual animals). */
+  occupationOf(
+    farmIds: string[],
+    buildingIds: string[],
+  ): Promise<Map<string, number>> {
+    return this.occupation.occupationByBuilding(farmIds, buildingIds);
   }
 
   private scope(ctx: RequestContext): Prisma.BuildingWhereInput {
@@ -73,7 +82,10 @@ export class BuildingsService implements AuditableService {
   }
 
   private async toItems(rows: BuildingRow[]): Promise<BuildingItem[]> {
-    const occupation = await this.occupationOf(rows.map((r) => r.id));
+    const occupation = await this.occupationOf(
+      [...new Set(rows.map((r) => r.farmId))],
+      rows.map((r) => r.id),
+    );
     return rows.map((r) => {
       const occ = occupation.get(r.id) ?? 0;
       return {
@@ -84,8 +96,7 @@ export class BuildingsService implements AuditableService {
         siteName: r.site.name,
         capacity: r.capacity,
         occupation: occ,
-        occupationRate:
-          r.capacity > 0 ? Math.round((occ / r.capacity) * 100) : 0,
+        occupationRate: occupationRate(occ, r.capacity) ?? 0,
         status: r.status,
         zones: r._count.zones,
       };
@@ -183,21 +194,86 @@ export class BuildingsService implements AuditableService {
     id: string,
     dto: UpdateBuildingDto,
   ): Promise<BuildingItem> {
-    await this.load(id, ctx);
+    const current = await this.load(id, ctx);
     if (dto.siteId) await this.assertSiteInFarm(dto.siteId, ctx.farmId!);
     const updated = await orConflict(() =>
-      this.prisma.building.update({ where: { id }, data: dto, include }),
+      this.prisma.$transaction(async (tx) => {
+        const typeChanged = dto.type !== undefined && dto.type !== current.type;
+        if (dto.capacity !== undefined || typeChanged) {
+          // Same lock the herd ledger takes before its capacity check, so a
+          // concurrent lot creation or transfer cannot slip past the new floor
+          // (or into a building whose type is changing).
+          await this.ledger.lockBuilding(tx, id);
+        }
+        if (typeChanged && (await this.houses(tx, current))) {
+          throw new ConflictException(TYPE_LOCKED);
+        }
+        if (dto.capacity !== undefined) {
+          const occupied =
+            (
+              await this.occupation.occupationByBuilding(
+                [current.farmId],
+                [id],
+                tx,
+              )
+            ).get(id) ?? 0;
+          if (dto.capacity < occupied) {
+            throw new BadRequestException(
+              `La capacité ne peut pas être inférieure à l'occupation actuelle (${occupied})`,
+            );
+          }
+        }
+        return tx.building.update({ where: { id }, data: dto, include });
+      }),
     );
     return (await this.toItems([updated]))[0];
   }
 
+  /**
+   * Whether lots or animals are housed here: current occupation (every source),
+   * or an open lot even when it has lost all its animals, which still belongs
+   * to the building's species until it is closed.
+   */
+  private async houses(tx: Prisma.TransactionClient, building: BuildingRow) {
+    const occupied =
+      (
+        await this.occupation.occupationByBuilding(
+          [building.farmId],
+          [building.id],
+          tx,
+        )
+      ).get(building.id) ?? 0;
+    if (occupied > 0) return true;
+    return (
+      (await tx.animalBatch.count({
+        where: { buildingId: building.id, status: 'EN_COURS' },
+      })) > 0
+    );
+  }
+
   async remove(ctx: RequestContext, id: string): Promise<void> {
     const building = await this.load(id, ctx);
-    await orConflict(() =>
-      this.prisma.$transaction([
+    const message = 'Ce bâtiment est occupé ou a un historique';
+    const occupied = (
+      await this.occupationOf([building.farmId], [building.id])
+    ).get(building.id);
+    const batches = await this.prisma.animalBatch.count({
+      where: { buildingId: building.id },
+    });
+    if ((occupied ?? 0) > 0 || batches > 0) {
+      throw new ConflictException(message);
+    }
+    try {
+      await this.prisma.$transaction([
         this.prisma.zone.deleteMany({ where: { buildingId: building.id } }),
         this.prisma.building.delete({ where: { id } }),
-      ]),
-    );
+      ]);
+    } catch (error) {
+      // A lot or animal was housed here between the check and the delete.
+      if ((error as { code?: string } | null)?.code === 'P2003') {
+        throw new ConflictException(message);
+      }
+      throw error;
+    }
   }
 }

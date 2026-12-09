@@ -1,4 +1,4 @@
-const NBSP = ' ';
+const NBSP = '\u202f'; // narrow no-break space, as the reference's French grouping
 
 export function formatNumber(n: number): string {
   const [int, dec] = String(Math.abs(n)).split('.');
@@ -6,9 +6,55 @@ export function formatNumber(n: number): string {
   return `${n < 0 ? '-' : ''}${grouped}${dec ? `.${dec}` : ''}`;
 }
 
-export const formatMoney = (n: number): string => `${formatNumber(n)} FCFA`;
+/**
+ * A number rounded to at most `digits` decimals, thousands grouped, no trailing zeros (`12`, `55.3`, `1 450.25`):
+ * the one formatter for measured quantities (`kg/j`, averages). Use `formatPct` for percentages.
+ */
+export function formatDecimal(n: number, digits: number): string {
+  if (!Number.isFinite(n)) return '—';
+  return formatNumber(roundDecimal(n, digits));
+}
 
-export const formatPct = (n: number): string => `${n}%`;
+/**
+ * `n` rounded half away from zero to `digits` decimals (default 2), as a number: the one place that cleans float
+ * drift off a computed quantity (`10.3 - 10.1` is `0.2`, `0.1 + 0.2` is `0.3`). A non-finite value is returned as is.
+ */
+export function roundDecimal(n: number, digits = 2): number {
+  if (!Number.isFinite(n)) return n;
+  return shift(Math.round(shift(Math.abs(n), digits)), -digits) * Math.sign(n) || 0;
+}
+
+/** `fmt(v)`, or `—` when `v` is missing. */
+export const orDash = (v: number | null | undefined, fmt: (n: number) => string = formatNumber): string =>
+  v === null || v === undefined ? '—' : fmt(v);
+
+/** Today's calendar date as `YYYY-MM-DD` (UTC, as the API reads operation dates). */
+export const todayIso = (): string => new Date().toISOString().slice(0, 10);
+
+/** Money groups thousands with a regular no-break space (U+00A0): the reference's money lines show a wide gap, its tables a narrow one. */
+export const formatMoney = (n: number): string => `${formatNumber(n).replaceAll(NBSP, '\u00a0')}\u00a0FCFA`;
+
+/**
+ * THE formatter of an amount that may be negative (a margin, a credit note): like `formatMoney`, with the true minus sign
+ * (`−105 000 FCFA`, U+2212) instead of a hyphen, so every finance screen writes a loss the same way.
+ */
+export const signedMoney = (n: number): string => (n < 0 ? `\u2212${formatMoney(-n)}` : formatMoney(n));
+
+/** `n` shifted by `by` decimal places, on its decimal representation (no binary-float drift). */
+function shift(n: number, by: number): number {
+  const [mantissa, exp = '0'] = String(n).split('e');
+  return Number(`${mantissa}e${Number(exp) + by}`);
+}
+
+/**
+ * THE percent formatter: rounded half away from zero to at most one decimal, a trailing `.0` dropped, no space
+ * before `%` (`87%`, `3.6%`); `—` for a non-finite value. Callers handle `null` themselves.
+ */
+export function formatPct(n: number): string {
+  if (!Number.isFinite(n)) return '—';
+  const rounded = shift(Math.round(shift(Math.abs(n), 1)), -1) * Math.sign(n) || 0;
+  return `${rounded}%`;
+}
 
 const NO_DATE = '—';
 const pad = (n: number) => String(n).padStart(2, '0');

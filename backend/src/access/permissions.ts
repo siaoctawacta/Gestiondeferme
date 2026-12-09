@@ -2,6 +2,26 @@ import { Role } from './roles';
 
 export type Action = 'read' | 'create' | 'update' | 'delete' | 'validate';
 
+/**
+ * Production modules (lots, ponte, porcs, reproduction, alimentation) have two
+ * kinds of writes, whatever the HTTP verb:
+ *
+ * - MASTER data defines what exists: lots, animals, incubations, breeding
+ *   records, feed products and formulas, breeds. Creating, changing, deleting,
+ *   closing, moving or exiting one needs `update` on the module, so a field
+ *   agent (read, create) cannot create or change it.
+ * - DAILY operations record what happened: batch events, weighings, heats, egg
+ *   records, feed distributions, water. Entering one, and correcting or
+ *   deleting it, needs `create` ("entries can be edited or deleted by the roles
+ *   that may create them").
+ *
+ * Routes state it with `@RequireMaster(module)` / `@RequireDaily(module)`;
+ * handlers whose module depends on the request (species) call
+ * `AccessService.assertMaster` / `assertDaily`.
+ */
+export const MASTER_WRITE: Action = 'update';
+export const DAILY_WRITE: Action = 'create';
+
 export const ALL_MODULES = [
   'dashboard',
   'alertes',
@@ -24,6 +44,7 @@ export const ALL_MODULES = [
   'finance',
   'taches',
   'equipements',
+  'personnel',
   'audit',
 ] as const;
 
@@ -47,6 +68,8 @@ const ROLE_GRANTS: Record<Role, Grants> = {
   PROPRIETAIRE: {
     ...everyModule(R),
     achats: ['read', 'validate'],
+    // Credit notes and the cancellation of an issued invoice (`validate`).
+    ventes: ['read', 'validate'],
     rapports: V,
     finance: R,
   },
@@ -64,19 +87,23 @@ const ROLE_GRANTS: Record<Role, Grants> = {
       'achats',
       'taches',
       'equipements',
+      'personnel',
     ]),
     ...grant(R, ['clients', 'ventes', 'finance', 'rapports', 'audit']),
   },
   RESP_AVICOLE: {
     ...grant(W, ['lots', 'ponte', 'alimentation', 'sante', 'taches']),
+    ...grant(['read', 'create'], ['personnel', 'equipements']),
     ...grant(R, ['batiments', 'stocks', 'rapports']),
   },
   RESP_PORCIN: {
     ...grant(W, ['porcs', 'reproduction', 'alimentation', 'sante', 'taches']),
+    ...grant(['read', 'create'], ['personnel', 'equipements']),
     ...grant(R, ['batiments', 'stocks', 'rapports']),
   },
   VETERINAIRE: {
     ...grant(W, ['sante']),
+    taches: ['read', 'update'],
     ...grant(R, [
       'lots',
       'ponte',
@@ -89,13 +116,18 @@ const ROLE_GRANTS: Record<Role, Grants> = {
     ]),
   },
   RESP_STOCK: {
-    ...grant(W, ['stocks', 'fournisseurs']),
+    // The stock manager validates his own inventories (the design's role table).
+    ...grant(V, ['stocks']),
+    ...grant(W, ['fournisseurs']),
     achats: ['read', 'create', 'update'],
+    taches: ['read', 'update'],
     ...grant(R, ['alimentation', 'rapports']),
   },
   COMPTABLE: {
     ...grant(W, ['finance']),
-    ...grant(R, ['ventes', 'achats', 'clients', 'fournisseurs', 'rapports']),
+    // Issues invoices and records payments (`update`), credit notes (`validate`); never creates a quote.
+    ventes: ['read', 'update', 'validate'],
+    ...grant(R, ['achats', 'clients', 'fournisseurs', 'rapports', 'personnel']),
   },
   COMMERCIAL: {
     ...grant(W, ['clients', 'ventes']),
@@ -107,12 +139,14 @@ const ROLE_GRANTS: Record<Role, Grants> = {
       ['lots', 'ponte', 'porcs', 'alimentation', 'sante'],
     ),
     taches: ['read', 'update'],
+    equipements: ['read', 'create'],
     batiments: R,
   },
   MAGASINIER: {
     stocks: ['read', 'create'],
     achats: ['read', 'update'],
     fournisseurs: R,
+    taches: ['read', 'update'],
   },
   AUDITEUR: everyModule(R),
 };

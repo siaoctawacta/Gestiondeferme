@@ -154,6 +154,91 @@ describe('Users and settings (e2e)', () => {
       }
     });
 
+    it('requires a farm for farm-limited roles, not for all-farms roles', async () => {
+      const admin = await actor('SUPER_ADMIN');
+      const res = await http()
+        .post('/api/users')
+        .set(admin.headers)
+        .send(newUser({ role: 'RESP_AVICOLE', farmIds: [] }))
+        .expect(400);
+      expect((res.body as { message: string }).message).toBe(
+        'Au moins une ferme est requise pour ce rôle',
+      );
+      await http()
+        .post('/api/users')
+        .set(admin.headers)
+        .send(
+          newUser({ email: 'aud@example.com', role: 'AUDITEUR', farmIds: [] }),
+        )
+        .expect(201);
+
+      const u = (
+        await http()
+          .post('/api/users')
+          .set(admin.headers)
+          .send(newUser({ email: 'agent@example.com' }))
+      ).body as UserView;
+      // Emptying the farms of a farm-limited role, or moving an unassigned user to one, is refused.
+      await http()
+        .patch(`/api/users/${u.id}`)
+        .set(admin.headers)
+        .send({ farmIds: [] })
+        .expect(400);
+      const aud = (
+        await http()
+          .post('/api/users')
+          .set(admin.headers)
+          .send(
+            newUser({
+              email: 'aud2@example.com',
+              role: 'AUDITEUR',
+              farmIds: [],
+            }),
+          )
+      ).body as UserView;
+      await http()
+        .patch(`/api/users/${aud.id}`)
+        .set(admin.headers)
+        .send({ role: 'COMMERCIAL' })
+        .expect(400);
+      await http()
+        .patch(`/api/users/${aud.id}`)
+        .set(admin.headers)
+        .send({ role: 'COMMERCIAL', farmIds: [farmA] })
+        .expect(200);
+      // Existing farms are kept when only the role changes.
+      await http()
+        .patch(`/api/users/${u.id}`)
+        .set(admin.headers)
+        .send({ role: 'COMMERCIAL' })
+        .expect(200);
+    });
+
+    it('lets a legacy farm-less user be renamed or deactivated, but not re-roled', async () => {
+      const admin = await actor('SUPER_ADMIN');
+      const legacy = await createUser({
+        organizationId: orgId,
+        role: 'RESP_AVICOLE',
+        farmIds: [],
+        passwordHash,
+      });
+      await http()
+        .patch(`/api/users/${legacy.id}`)
+        .set(admin.headers)
+        .send({ name: 'Renommé' })
+        .expect(200);
+      await http()
+        .patch(`/api/users/${legacy.id}`)
+        .set(admin.headers)
+        .send({ active: false })
+        .expect(200);
+      await http()
+        .patch(`/api/users/${legacy.id}`)
+        .set(admin.headers)
+        .send({ role: 'COMMERCIAL' })
+        .expect(400);
+    });
+
     it('enforces permissions: DIRECTEUR_FERME 403, AUDITEUR read-only', async () => {
       const director = await actor('DIRECTEUR_FERME');
       await http().get('/api/users').set(director.headers).expect(403);
@@ -271,6 +356,60 @@ describe('Users and settings (e2e)', () => {
         .set(admin.headers)
         .send({ role: 'ROI' })
         .expect(400);
+    });
+
+    it('clears the employee link of a user removed from the employee farm', async () => {
+      const admin = await actor('SUPER_ADMIN');
+      const u = (
+        await http()
+          .post('/api/users')
+          .set(admin.headers)
+          .send(newUser({ farmIds: [farmA, farmB] }))
+      ).body as UserView;
+      const link = (farmId: string, name: string) =>
+        prisma.employee.create({
+          data: {
+            farmId,
+            name,
+            jobTitle: 'Ouvrier',
+            contractType: 'CDI',
+            hireDate: new Date('2025-01-01'),
+            userId: u.id,
+          },
+        });
+      const inA = await link(farmA, 'Employé A');
+      await link(farmB, 'Employé B');
+      await http()
+        .patch(`/api/users/${u.id}`)
+        .set(admin.headers)
+        .send({ name: 'Renommé' })
+        .expect(200);
+      expect(
+        (await prisma.employee.findUniqueOrThrow({ where: { id: inA.id } }))
+          .userId,
+      ).toBe(u.id);
+      await http()
+        .patch(`/api/users/${u.id}`)
+        .set(admin.headers)
+        .send({ farmIds: [farmB] })
+        .expect(200);
+      const after = await prisma.employee.findMany({
+        orderBy: { name: 'asc' },
+      });
+      expect(after.map((e) => [e.name, e.userId])).toEqual([
+        ['Employé A', null],
+        ['Employé B', u.id],
+      ]);
+      const rows = await prisma.auditLog.findMany({
+        where: { module: 'personnel', recordId: inA.id },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action: 'UPDATE',
+        farmId: farmA,
+        before: { userId: u.id },
+        after: { userId: null },
+      });
     });
 
     it('revokes refresh tokens on deactivation and on role change', async () => {
@@ -490,6 +629,37 @@ describe('Users and settings (e2e)', () => {
       ).toBe(0);
     });
 
+    it('hard delete of a user linked to an employee unlinks the employee', async () => {
+      const admin = await actor('SUPER_ADMIN');
+      const clean = await createUser({
+        organizationId: orgId,
+        role: 'COMMERCIAL',
+        farmIds: [farmA],
+      });
+      const employee = await prisma.employee.create({
+        data: {
+          farmId: farmA,
+          name: 'Lié',
+          jobTitle: 'Ouvrier',
+          contractType: 'CDI',
+          hireDate: new Date('2025-01-01'),
+          userId: clean.id,
+        },
+      });
+      await http()
+        .delete(`/api/users/${clean.id}`)
+        .set(admin.headers)
+        .expect(200);
+      expect(await prisma.user.count({ where: { id: clean.id } })).toBe(0);
+      expect(
+        (
+          await prisma.employee.findUniqueOrThrow({
+            where: { id: employee.id },
+          })
+        ).userId,
+      ).toBeNull();
+    });
+
     it('reset-link: one-time, 24 h, previous links invalidated, tokens revoked', async () => {
       const admin = await actor('SUPER_ADMIN');
       const u = (
@@ -631,6 +801,22 @@ describe('Users and settings (e2e)', () => {
   });
 
   describe('settings', () => {
+    it('ignores a value stored for the removed biosecurityWarningDays setting', async () => {
+      const admin = await actor('SUPER_ADMIN');
+      await prisma.setting.create({
+        data: {
+          organizationId: admin.user.organizationId,
+          key: 'biosecurityWarningDays',
+          value: 2,
+        },
+      });
+      const res = await http()
+        .get('/api/settings')
+        .set(admin.headers)
+        .expect(200);
+      expect(res.body).not.toHaveProperty('biosecurityWarningDays');
+    });
+
     it('returns every known key with its default, then the stored value', async () => {
       const admin = await actor('SUPER_ADMIN');
       const res = await http()
@@ -638,13 +824,18 @@ describe('Users and settings (e2e)', () => {
         .set(admin.headers)
         .expect(200);
       expect(res.body).toEqual({
+        alertAckDays: 7,
         currency: 'FCFA',
         mortalityDailyPct: 0.5,
         mortalityCumulPct: 3,
         consumptionDeviationPct: 25,
         expiryWarningDays: 30,
         farrowingWarningDays: 7,
+        vaccinationWarningDays: 3,
+        maintenanceWarningDays: 0,
         gestationDays: 114,
+        invoiceDueDays: 15,
+        eggsPerTray: 30,
         legal: { name: '', address: '', nif: '', rccm: '' },
       });
       await http()
@@ -697,13 +888,18 @@ describe('Users and settings (e2e)', () => {
       for (const key of [
         'expiryWarningDays',
         'farrowingWarningDays',
+        'vaccinationWarningDays',
         'gestationDays',
+        'invoiceDueDays',
+        'eggsPerTray',
       ]) {
         for (const bad of [1.5, 0.5, -3, 0, '7', null]) {
           await put(key, bad).expect(400);
         }
         await put(key, 21).expect(200);
       }
+      // The biosecurity tolerance no longer exists: unknown key.
+      await put('biosecurityWarningDays', 2).expect(400);
       for (const key of [
         'mortalityDailyPct',
         'mortalityCumulPct',

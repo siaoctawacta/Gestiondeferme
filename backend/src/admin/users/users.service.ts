@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import type { RequestContext } from '../../access/decorators';
+import { ALL_FARMS_ROLES } from '../../access/roles';
 import { AuditService } from '../../audit/audit.service';
 import type { AuditableService } from '../../audit/audited.decorator';
 import { hashPassword } from '../../auth/password';
@@ -20,6 +21,11 @@ import type { CreateUserDto, UpdateUserDto } from './users.dto';
 
 const RESET_TTL_MS = 24 * 60 * 60 * 1000;
 const LAST_ADMIN = 'Au moins un Super Administrateur actif est requis';
+const FARM_REQUIRED = 'Au moins une ferme est requise pour ce rôle';
+
+/** A role outside `ALL_FARMS_ROLES` only sees its assigned farms, so it needs at least one. */
+const needsFarm = (role: Role, farmCount: number) =>
+  farmCount === 0 && !ALL_FARMS_ROLES.includes(role);
 
 const include = {
   farms: { include: { farm: { select: { id: true, name: true } } } },
@@ -188,7 +194,41 @@ export class UsersService implements AuditableService {
     return { current, otherAdmin };
   }
 
+  /**
+   * Clears the link of the employees matching `where` to a user (deleted, or no longer of their farm), one
+   * audit row per employee in the same transaction: the employee changed, even if the request was about a user.
+   */
+  private async unlinkEmployees(
+    tx: Prisma.TransactionClient,
+    ctx: RequestContext,
+    where: Prisma.EmployeeWhereInput,
+  ): Promise<void> {
+    const linked = await tx.employee.findMany({
+      where,
+      select: { id: true, name: true, farmId: true, userId: true },
+      orderBy: { id: 'asc' },
+    });
+    for (const e of linked) {
+      await tx.employee.update({ where: { id: e.id }, data: { userId: null } });
+      await this.audit.logChange(
+        {
+          ctx,
+          farmId: e.farmId,
+          module: 'personnel',
+          action: 'UPDATE',
+          recordId: e.id,
+          label: e.name,
+          before: { userId: e.userId },
+          after: { userId: null },
+        },
+        tx,
+      );
+    }
+  }
+
   async create(ctx: RequestContext, dto: CreateUserDto): Promise<UserView> {
+    if (needsFarm(dto.role, dto.farmIds.length))
+      throw new BadRequestException(FARM_REQUIRED);
     const farmIds = await this.validFarmIds(ctx, dto.farmIds);
     const passwordHash = await hashPassword(dto.password);
     const user = await orConflict(
@@ -236,10 +276,23 @@ export class UsersService implements AuditableService {
             'Vous ne pouvez pas désactiver votre propre compte',
           );
         }
+        // Only when the body touches role or farms: a legacy farm-less user can still be renamed or deactivated.
+        if (dto.role !== undefined || farmIds) {
+          const farmCount = farmIds
+            ? farmIds.length
+            : await tx.userFarm.count({ where: { userId: id } });
+          if (needsFarm(role, farmCount))
+            throw new BadRequestException(FARM_REQUIRED);
+        }
         if (farmIds) {
           await tx.userFarm.deleteMany({ where: { userId: id } });
           await tx.userFarm.createMany({
             data: farmIds.map((farmId) => ({ userId: id, farmId })),
+          });
+          // An employee may only be linked to a user of its farm: a farm the user left no longer vouches for the link.
+          await this.unlinkEmployees(tx, ctx, {
+            userId: id,
+            farmId: { notIn: farmIds },
           });
         }
         const updated = await tx.user.update({
@@ -285,6 +338,10 @@ export class UsersService implements AuditableService {
         await tx.refreshToken.deleteMany({ where: { userId: id } });
         await tx.passwordReset.deleteMany({ where: { userId: id } });
         await tx.userFarm.deleteMany({ where: { userId: id } });
+        // The employee the user was linked to stays (an employee needs no account).
+        await this.unlinkEmployees(tx, ctx, { userId: id });
+        // Masked alerts are a display preference of the user: they go with him.
+        await tx.alertAck.deleteMany({ where: { userId: id } });
         await tx.user.delete({ where: { id } });
       }),
     );

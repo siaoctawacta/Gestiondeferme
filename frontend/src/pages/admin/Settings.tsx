@@ -20,6 +20,10 @@ interface SettingField {
   sub?: keyof Legal;
   label: string;
   kind: 'number' | 'text';
+  /** A number that must be a whole number above 0 (a number of days, of eggs). */
+  positiveInteger?: boolean;
+  /** A number that must be a whole number from 0 (a notice that may be zero). */
+  nonNegativeInteger?: boolean;
 }
 
 const GROUPS: { title: string; fields: SettingField[] }[] = [
@@ -30,6 +34,9 @@ const GROUPS: { title: string; fields: SettingField[] }[] = [
       { key: 'mortalityCumulPct', label: 'Mortalité cumulée (%)', kind: 'number' },
       { key: 'consumptionDeviationPct', label: 'Écart de consommation (%)', kind: 'number' },
       { key: 'expiryWarningDays', label: 'Alerte de péremption (jours)', kind: 'number' },
+      { key: 'vaccinationWarningDays', label: 'Alerte vaccination (jours avant)', kind: 'number' },
+      { key: 'maintenanceWarningDays', label: 'Préavis de maintenance (jours)', kind: 'number', nonNegativeInteger: true },
+      { key: 'alertAckDays', label: 'Masquage des alertes (jours)', kind: 'number', positiveInteger: true },
     ],
   },
   {
@@ -37,6 +44,13 @@ const GROUPS: { title: string; fields: SettingField[] }[] = [
     fields: [
       { key: 'farrowingWarningDays', label: 'Alerte de mise bas (jours)', kind: 'number' },
       { key: 'gestationDays', label: 'Durée de gestation (jours)', kind: 'number' },
+    ],
+  },
+  {
+    title: 'Ventes',
+    fields: [
+      { key: 'invoiceDueDays', label: 'Échéance des factures (jours)', kind: 'number', positiveInteger: true },
+      { key: 'eggsPerTray', label: 'Œufs par plateau', kind: 'number', positiveInteger: true },
     ],
   },
   {
@@ -84,7 +98,8 @@ function SettingInput({ field, value, readOnly, onChange }: {
       <Input
         id={id}
         type={field.kind === 'number' ? 'number' : 'text'}
-        step={field.kind === 'number' ? 'any' : undefined}
+        step={field.kind === 'number' ? (field.positiveInteger || field.nonNegativeInteger ? 1 : 'any') : undefined}
+        min={field.positiveInteger ? 1 : field.nonNegativeInteger ? 0 : undefined}
         readOnly={readOnly}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -113,6 +128,16 @@ function SettingsCard({ title, fields, data, canEdit }: {
       setFeedback({ tone: 'error', message: `Le champ « ${missing.label} » est requis et doit être un nombre` });
       return;
     }
+    const notWhole = fields.find((f) => f.positiveInteger && !/^[1-9]\d*$/.test(values[fieldId(f)].trim()));
+    if (notWhole) {
+      setFeedback({ tone: 'error', message: `Le champ « ${notWhole.label} » doit être un entier positif` });
+      return;
+    }
+    const notWholeOrZero = fields.find((f) => f.nonNegativeInteger && !/^\d+$/.test(values[fieldId(f)].trim()));
+    if (notWholeOrZero) {
+      setFeedback({ tone: 'error', message: `Le champ « ${notWholeOrZero.label} » doit être un entier positif ou nul` });
+      return;
+    }
     setSaving(true);
     try {
       for (const [key, value] of toRequests(fields, values)) await api.put(`/settings/${key}`, { value });
@@ -127,7 +152,7 @@ function SettingsCard({ title, fields, data, canEdit }: {
 
   return (
     <Card className="p-6">
-      <form onSubmit={save} className="space-y-4">
+      <form onSubmit={save} noValidate className="space-y-4">
         <h2 className="text-lg font-bold">{title}</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           {fields.map((f) => (

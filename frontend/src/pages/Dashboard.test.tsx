@@ -9,8 +9,7 @@ import { setAccessToken, setFarmHeader } from '../lib/api';
 import Alerts from './Alerts';
 import Audit from './Audit';
 import Dashboard from './Dashboard';
-import Reports from './Reports';
-import { buildCsv } from './reportCsv';
+import '../modules';
 import { EggChart, niceDomain } from './dashboard/EggChart';
 import { Shell } from '../App';
 import { RequireAuth } from '../components/shell/guards';
@@ -42,9 +41,9 @@ const FULL = {
   feedDistributedKg: 1800,
   waterConsumedL: 4370,
   revenueVsExpenses: [
-    { activity: 'Avicole', revenue: 2050000, expenses: 1140000 },
-    { activity: 'Porcin', revenue: 1920000, expenses: 560000 },
-    { activity: 'Général', revenue: 0, expenses: 1135000 },
+    { activity: 'AVICOLE', revenue: 2050000, expenses: 1140000, margin: 910000 },
+    { activity: 'PORCIN', revenue: 1920000, expenses: 560000, margin: 1360000 },
+    { activity: 'GENERAL', revenue: 0, expenses: 1135000, margin: -1135000 },
   ],
   alerts: { total: 14, items: ALERT_ITEMS },
   upcomingTasks: [
@@ -63,15 +62,15 @@ const EMPTY = {
   feedDistributedKg: 0,
   waterConsumedL: 0,
   revenueVsExpenses: [
-    { activity: 'Avicole', revenue: 0, expenses: 0 },
-    { activity: 'Porcin', revenue: 0, expenses: 0 },
-    { activity: 'Général', revenue: 0, expenses: 0 },
+    { activity: 'AVICOLE', revenue: 0, expenses: 0, margin: 0 },
+    { activity: 'PORCIN', revenue: 0, expenses: 0, margin: 0 },
+    { activity: 'GENERAL', revenue: 0, expenses: 0, margin: 0 },
   ],
   alerts: { total: 0, items: [] },
   upcomingTasks: [],
 };
 
-function mount(page: ReactElement, routes: (url: string) => Response | undefined) {
+function mount(page: ReactElement, routes: (url: string) => Response | undefined, perms: Record<string, string[]> = { dashboard: ALL, alertes: ALL, rapports: ALL, audit: ['read'] }) {
   fetchMock.mockImplementation(async (input) => {
     const url = String(input);
     urls.push(url);
@@ -79,7 +78,7 @@ function mount(page: ReactElement, routes: (url: string) => Response | undefined
     if (url === '/api/auth/me') {
       return json(200, {
         user: USER, farms: [{ id: 'f1', name: 'Ferme' }], canSeeAllFarms: true,
-        permissions: { dashboard: ALL, alertes: ALL, rapports: ALL, audit: ['read'] },
+        permissions: perms,
       });
     }
     const res = routes(url);
@@ -127,7 +126,9 @@ describe('Dashboard', () => {
     expect(screen.getByText('(14)')).toBeInTheDocument();
     expect(screen.getByText('À voir')).toBeInTheDocument();
     expect(screen.getByText('Urgent')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Nouvelle tâche/ })).toHaveAttribute('href', '/m/taches');
+    expect(screen.getByRole('link', { name: 'Gérer' })).toHaveAttribute('href', '/m/taches');
+    expect(screen.getByText(/Tâches terminées/)).toHaveTextContent('Tâches terminées 1');
+    expect(screen.getByText(/En attente/)).toHaveTextContent('En attente 3');
     expect(screen.getByText('Haute')).toBeInTheDocument();
   });
 
@@ -152,6 +153,63 @@ describe('Dashboard', () => {
   });
 });
 
+describe('Dashboard new task', () => {
+  const routes = (u: string) => {
+    if (u === '/api/dashboard') return json(200, FULL);
+    if (u === '/api/tasks') return json(201, { id: 't9' });
+    if (u.startsWith('/api/employees/options')) return json(200, { items: [{ id: 'e1', name: 'Kodjo A.', jobTitle: 'Agent', userId: null }] });
+    return undefined;
+  };
+
+  it('opens the task dialog for a user who may create tasks, and refreshes the dashboard after saving', async () => {
+    mount(<Dashboard />, routes, { dashboard: ['read'], taches: ['read', 'create'] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Nouvelle tâche/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Ajouter — Tâches & personnel' });
+    await user.type(within(dialog).getByLabelText('Tâche'), 'Contrôle eau');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(urls.filter((u) => u === '/api/dashboard').length).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('has no Nouvelle tâche for a user who cannot create tasks', async () => {
+    mount(<Dashboard />, routes, { dashboard: ['read'], taches: ['read'] });
+    await screen.findByText('Bonjour 👋 — Ferme Kpalimé');
+    expect(screen.queryByRole('button', { name: /Nouvelle tâche/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Nouvelle tâche/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Dashboard without finance access', () => {
+  const layout = (id: string) => screen.getByTestId(id).className;
+
+  it.each([
+    ['the card is null', { profitability: null }, 'lg:col-span-3', 'lg:grid-cols-3', true, false],
+    ['the chart is null', { revenueVsExpenses: null }, 'lg:col-span-2', 'lg:grid-cols-2', false, true],
+    ['both are null', { profitability: null, revenueVsExpenses: null }, 'lg:col-span-3', 'lg:grid-cols-2', true, true],
+  ])('closes the grid up when %s, with no placeholder and no /finance request', async (_name, over, eggSpan, rowCols, noCard, noChart) => {
+    mount(<Dashboard />, (u) => (u === '/api/dashboard' ? json(200, { ...FULL, ...over }) : undefined));
+    await screen.findByText('Bonjour 👋 — Ferme Kpalimé');
+    expect(screen.queryByText('Rentabilité du mois') === null).toBe(noCard);
+    expect(screen.queryByText('Recettes vs dépenses') === null).toBe(noChart);
+    if (noCard) expect(screen.queryByText("Chiffre d'affaires")).not.toBeInTheDocument();
+    expect(screen.queryByText('0 FCFA')).not.toBeInTheDocument();
+    expect(layout('egg-chart-cell')).toContain(eggSpan);
+    expect(layout('farm-alerts-row')).toContain(rowCols);
+    if (noChart) expect(layout('farm-alerts-row')).not.toContain('lg:grid-cols-3');
+    else expect(layout('farm-alerts-row')).toContain('lg:grid-cols-3');
+    expect(urls.some((u) => u.includes('/finance'))).toBe(false);
+  });
+
+  it('keeps the three-column layout for a role that sees everything', async () => {
+    mount(<Dashboard />, (u) => (u === '/api/dashboard' ? json(200, FULL) : undefined));
+    await screen.findByText('Bonjour 👋 — Ferme Kpalimé');
+    expect(layout('egg-chart-cell')).toContain('lg:col-span-2');
+    expect(layout('farm-alerts-row')).toContain('lg:grid-cols-3');
+  });
+
+});
+
 describe('Alerts', () => {
   it('lists alerts with their module label', async () => {
     mount(<Alerts />, (u) => (u === '/api/alerts' ? json(200, { total: 2, items: ALERT_ITEMS }) : undefined));
@@ -163,22 +221,6 @@ describe('Alerts', () => {
   it('shows an empty state', async () => {
     mount(<Alerts />, (u) => (u === '/api/alerts' ? json(200, { total: 0, items: [] }) : undefined));
     expect(await screen.findByText('Aucune alerte pour le moment.')).toBeInTheDocument();
-  });
-});
-
-describe('Reports', () => {
-  it('builds the indicator table and activity cards from the dashboard', async () => {
-    mount(<Reports />, (u) => (u === '/api/dashboard' ? json(200, FULL) : undefined));
-    const rows = await screen.findAllByRole('row');
-    expect(rows).toHaveLength(13); // header + 12 indicators
-    expect(within(rows[11]).getByText('Créances clients')).toBeInTheDocument();
-    expect(within(rows[11]).getByText('400 000 FCFA')).toBeInTheDocument();
-    expect(within(rows[12]).getByText('14')).toBeInTheDocument();
-    expect(screen.getByText('Activité Avicole')).toBeInTheDocument();
-    expect(screen.getByText('910 000 FCFA')).toBeInTheDocument();
-    expect(screen.getByText('-1 135 000 FCFA')).toBeInTheDocument();
-    expect(screen.getByText('Recettes 2 050 000 FCFA · Dépenses 1 140 000 FCFA')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Imprimer/ })).toBeInTheDocument();
   });
 });
 
@@ -265,55 +307,6 @@ describe('EggChart', () => {
   it('draws a visible dot for a one-point series', () => {
     const { container } = renderChart([{ date: '2026-10-22', eggs: 2480 }]);
     expect(container.querySelector('.recharts-dot')).not.toBeNull();
-  });
-});
-
-describe('Reports actions', () => {
-  it('prints with window.print', async () => {
-    const print = vi.fn();
-    vi.stubGlobal('print', print);
-    mount(<Reports />, (u) => (u === '/api/dashboard' ? json(200, FULL) : undefined));
-    await userEvent.click(await screen.findByRole('button', { name: /Imprimer/ }));
-    expect(print).toHaveBeenCalledOnce();
-  });
-
-  it('exports plain numbers with the unit in its own column', async () => {
-    let blob: Blob | undefined;
-    URL.createObjectURL = vi.fn((b: Blob | MediaSource) => { blob = b as Blob; return 'blob:x'; });
-    URL.revokeObjectURL = vi.fn();
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const dto = { ...FULL, profitability: { ...FULL.profitability, margin: -1135000 } };
-    mount(<Reports />, (u) => (u === '/api/dashboard' ? json(200, dto) : undefined));
-    await userEvent.click(await screen.findByRole('button', { name: 'CSV' }));
-    const text = await blob!.text();
-    expect(text).toContain('"Marge indicative";-1135000;"FCFA"');
-    expect(text).toContain('"Volailles vivantes";11570;""');
-  });
-});
-
-describe('buildCsv', () => {
-  it('writes BOM, ; separator, CRLF, doubled quotes and neutralised formulas', () => {
-    const csv = buildCsv([
-      { label: 'Marge "nette"', display: '', value: -1135000, unit: 'FCFA' },
-      { label: '=SOMME(A1)', display: '', value: null, unit: '' },
-    ]);
-    expect(csv.startsWith('\uFEFF"Indicateur";"Valeur";"Unité"\r\n')).toBe(true);
-    const lines = csv.slice(1).split('\r\n');
-    expect(lines[1]).toBe('"Marge ""nette""";-1135000;"FCFA"');
-    expect(lines[2]).toBe('"\'=SOMME(A1)";"";""');
-    expect(csv.endsWith('\r\n')).toBe(true);
-  });
-
-  it('writes non-integers with a decimal comma and integers bare', () => {
-    const csv = buildCsv([
-      { label: 'Taux de mortalité', display: '', value: 3.6, unit: '%' },
-      { label: 'Marge', display: '', value: -2.5, unit: 'FCFA' },
-      { label: 'Œufs', display: '', value: 2480, unit: '' },
-    ]);
-    const lines = csv.slice(1).split('\r\n');
-    expect(lines[1]).toBe('"Taux de mortalité";3,6;"%"');
-    expect(lines[2]).toBe('"Marge";-2,5;"FCFA"');
-    expect(lines[3]).toBe('"Œufs";2480;""');
   });
 });
 

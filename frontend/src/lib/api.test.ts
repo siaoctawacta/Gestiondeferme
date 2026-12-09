@@ -153,3 +153,56 @@ describe('api client', () => {
     expect(err).toMatchObject({ status: 0, message: msg });
   });
 });
+
+describe('api client: files', () => {
+  it('posts a FormData as is, without a JSON content type (the browser sets the multipart boundary)', async () => {
+    fetchMock.mockResolvedValueOnce(json(201, { ok: true }));
+    const form = new FormData();
+    form.append('file', new File(['x'], 'preuve.png', { type: 'image/png' }));
+    await api.post('/tasks/t1/proof', form);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.body).toBe(form);
+    expect(headersOf(0).has('Content-Type')).toBe(false);
+  });
+
+  it('fetches a file as a blob with the session credentials, and reports an error like any request', async () => {
+    // jsdom's Response cannot wrap a Blob: answer with the blob its `blob()` hands out.
+    fetchMock.mockResolvedValueOnce(Object.assign(new Response(null, { status: 200 }), { blob: async () => new Blob(['img'], { type: 'image/png' }) }));
+    const blob = await api.blob('/tasks/t1/proof');
+    expect(blob.type).toBe('image/png');
+    expect(headersOf(0).get('Authorization')).toBe('Bearer tok-1');
+    fetchMock.mockResolvedValueOnce(json(404, { message: 'Introuvable' }));
+    await expect(api.blob('/tasks/t2/proof')).rejects.toMatchObject({ status: 404, message: 'Introuvable' });
+  });
+  it('keeps only the base name of an announced filename and reads a case-insensitive RFC 5987 one', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const names: string[] = [];
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    const append = vi.spyOn(document.body, 'appendChild').mockImplementation((n) => { names.push((n as HTMLAnchorElement).download); return n; });
+    const file = (cd: string) => Object.assign(new Response(null, { status: 200, headers: { 'content-disposition': cd } }), { blob: async () => new Blob(['x']) });
+    for (const cd of ['attachment; filename="../../etc/rapport.csv"', "attachment; filename*=utf-8'fr'rapport%20%C3%A9t%C3%A9.csv", 'attachment; filename="C:\\tmp\\r.xlsx"']) {
+      fetchMock.mockResolvedValueOnce(file(cd));
+      await api.download('/reports/synthese', undefined, 'fallback.csv');
+    }
+    expect(names).toEqual(['rapport.csv', 'rapport été.csv', 'r.xlsx']);
+    click.mockRestore();
+    append.mockRestore();
+  });
+  it('downloads with the filename the server announces, the given one when it announces none', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const names: string[] = [];
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    const append = vi.spyOn(document.body, 'appendChild').mockImplementation((n) => { names.push((n as HTMLAnchorElement).download); return n; });
+    const file = (headers: Record<string, string>) =>
+      Object.assign(new Response(null, { status: 200, headers }), { blob: async () => new Blob(['x']) });
+    fetchMock.mockResolvedValueOnce(file({ 'content-disposition': 'attachment; filename="rapport-synthese-2026-11-01_2026-11-14.csv"' }));
+    await api.download('/reports/synthese', { format: 'csv' }, 'fallback.csv');
+    fetchMock.mockResolvedValueOnce(file({}));
+    await api.download('/reports/synthese', { format: 'csv' }, 'fallback.csv');
+    expect(names).toEqual(['rapport-synthese-2026-11-01_2026-11-14.csv', 'fallback.csv']);
+    click.mockRestore();
+    append.mockRestore();
+  });
+});

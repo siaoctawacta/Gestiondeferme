@@ -1,9 +1,25 @@
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "cjs"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  moduleFormat    = "cjs"
+  // relationJoins: the feed and water services pass `relationLoadStrategy: 'join'`
+  // to load a row with its batch/building/product names in one query. With the
+  // flag on, Prisma's default relation load strategy may itself be `join`, so
+  // queries that rely on `query` (separate round trips) must say so explicitly.
+  // The client relies on it, hence `prisma` / `@prisma/client` are pinned to an
+  // exact version in package.json.
+  previewFeatures = ["relationJoins"]
 }
 
+// The finance ledger is a SQL view, "FinanceLedgerView", created by migration
+// 20261116090000_finance_ledger and not modelled here (nothing writes it). It
+// reads FinanceEntry, Purchase, PurchaseItem, Supplier, AnimalBatch, Invoice,
+// InvoiceLine, Customer, CreditNote, CreditNoteLine, Maintenance, Equipment and
+// Building (each carries a note). Migration 20261117150000_slice5_equipment
+// replaced it in place (CREATE OR REPLACE) to add the MAINTENANCE branch.
+// Migration convention: a migration that renames, retypes or drops a column the
+// view reads must DROP VIEW first, change the table, then CREATE VIEW again with
+// the same text; `finance-ledger.spec.ts` reads the LAST migration that defines it.
 datasource db {
   provider = "postgresql"
 }
@@ -35,6 +51,74 @@ enum BuildingStatus {
   MAINTENANCE
 }
 
+enum Species {
+  AVICOLE
+  PORCIN
+}
+
+enum BatchType {
+  CHAIR
+  PONDEUSE
+  POUSSIN
+  REPRODUCTEUR
+  PORCELET
+  ENGRAISSEMENT
+}
+
+enum BatchStatus {
+  EN_COURS
+  CLOTURE
+}
+
+enum BatchEventType {
+  /// An additional delivery after the opening count (initialCount); adds to the live count.
+  ENTREE
+  NAISSANCE
+  MORTALITE
+  VENTE
+  TRANSFERT_SORTIE
+  TRANSFERT_ENTREE
+  REFORME
+}
+
+enum AnimalCategory {
+  TRUIE
+  VERRAT
+  COCHETTE
+}
+
+enum AnimalSex {
+  F
+  M
+}
+
+enum AnimalStatus {
+  ACTIF
+  GESTANTE
+  ALLAITANTE
+  VENDU
+  MORT
+  REFORME
+}
+
+enum AnimalExitReason {
+  VENDU
+  MORT
+  REFORME
+}
+
+enum BreedingMethod {
+  SAILLIE
+  IA
+}
+
+enum BreedingStatus {
+  GESTATION
+  MISE_BAS
+  SEVRAGE
+  ECHEC
+}
+
 enum AuditAction {
   CREATE
   UPDATE
@@ -45,59 +129,115 @@ enum AuditAction {
 }
 
 model Organization {
-  id        String     @id @default(cuid())
-  name      String
-  currency  String     @default("FCFA")
-  legalId   String?
-  address   String?
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  farms     Farm[]
-  users     User[]
-  settings  Setting[]
-  auditLogs AuditLog[]
+  id               String            @id @default(cuid())
+  name             String
+  currency         String            @default("FCFA")
+  legalId          String?
+  address          String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  farms            Farm[]
+  users            User[]
+  settings         Setting[]
+  auditLogs        AuditLog[]
+  breeds           Breed[]
+  feedProducts     FeedProduct[]
+  feedFormulas     FeedFormula[]
+  stockItems       StockItem[]
+  suppliers        Supplier[]
+  purchases        Purchase[]
+  customers        Customer[]
+  quotes           Quote[]
+  invoices         Invoice[]
+  customerPayments CustomerPayment[]
+  creditNotes      CreditNote[]
+  documentCounters DocumentCounter[]
+  vaccinationPlans VaccinationPlan[]
 }
 
 model Farm {
-  id             String       @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id])
-  name           String
-  location       String?
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  sites          Site[]
-  buildings      Building[]
-  zones          Zone[]
-  userFarms      UserFarm[]
+  id                String             @id @default(cuid())
+  organizationId    String
+  organization      Organization       @relation(fields: [organizationId], references: [id])
+  name              String
+  location          String?
+  active            Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  sites             Site[]
+  buildings         Building[]
+  zones             Zone[]
+  userFarms         UserFarm[]
+  batches           AnimalBatch[]
+  batchEvents       BatchEvent[]
+  weighings         Weighing[]
+  eggProductions    EggProduction[]
+  feedDistributions FeedDistribution[]
+  waterConsumptions WaterConsumption[]
+  incubations       Incubation[]
+  animals           Animal[]
+  animalWeighings   AnimalWeighing[]
+  heats             Heat[]
+  breedingRecords   BreedingRecord[]
+  farmStockItems    FarmStockItem[]
+  stockBatches      StockBatch[]
+  stockMovements    StockMovement[]
+  inventories       InventorySession[]
+  purchases         Purchase[]
+  supplierPayments  SupplierPayment[]
+  quotes            Quote[]
+  invoices          Invoice[]
+  customerPayments  CustomerPayment[]
+  creditNotes       CreditNote[]
+  financeEntries    FinanceEntry[]
+  healthActs        HealthAct[]
+  quarantines       Quarantine[]
+  healthIncidents   HealthIncident[]
+  biosecurityLogs   BiosecurityLog[]
+  employees         Employee[]
+  attendances       Attendance[]
+  tasks             Task[]
+  equipment         Equipment[]
+  maintenances      Maintenance[]
+  breakdowns        Breakdown[]
 }
 
 model Site {
-  id        String     @id @default(cuid())
+  id        String      @id @default(cuid())
   farmId    String
-  farm      Farm       @relation(fields: [farmId], references: [id])
+  farm      Farm        @relation(fields: [farmId], references: [id])
   name      String
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
   buildings Building[]
+  equipment Equipment[]
 
   @@unique([farmId, name])
 }
 
 model Building {
-  id        String         @id @default(cuid())
-  farmId    String
-  farm      Farm           @relation(fields: [farmId], references: [id])
-  siteId    String
-  site      Site           @relation(fields: [siteId], references: [id])
-  name      String
-  type      BuildingType
-  capacity  Int
-  status    BuildingStatus @default(ACTIF)
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
-  zones     Zone[]
+  id                String             @id @default(cuid())
+  farmId            String
+  farm              Farm               @relation(fields: [farmId], references: [id])
+  siteId            String
+  site              Site               @relation(fields: [siteId], references: [id])
+  name              String
+  /// READ BY FinanceLedgerView (activity of a maintenance expense, from the equipment's CURRENT building).
+  type              BuildingType
+  capacity          Int
+  status            BuildingStatus     @default(ACTIF)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  zones             Zone[]
+  batches           AnimalBatch[]
+  animals           Animal[]
+  feedDistributions FeedDistribution[]
+  waterConsumptions WaterConsumption[]
+  healthActs        HealthAct[]
+  tasks             Task[]
+  healthIncidents   HealthIncident[]
+  biosecurityLogs   BiosecurityLog[]
+  equipment         Equipment[]
 
   @@unique([farmId, name])
   @@index([siteId])
@@ -120,28 +260,58 @@ model Zone {
 }
 
 model User {
-  id             String          @id @default(cuid())
-  organizationId String
-  organization   Organization    @relation(fields: [organizationId], references: [id])
-  email          String          @unique
-  name           String
-  passwordHash   String
-  role           Role
-  active         Boolean         @default(true)
-  failedLogins   Int             @default(0)
-  lockedUntil    DateTime?
-  totpSecretEnc  String?
-  totpEnabledAt  DateTime?
-  totpLastStep   Int?
-  backupCodes    String[]
-  lastLoginAt    DateTime?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  farms          UserFarm[]
-  refreshTokens  RefreshToken[]
-  passwordResets PasswordReset[]
-  loginLogs      LoginLog[]
-  auditLogs      AuditLog[]
+  id                   String             @id @default(cuid())
+  organizationId       String
+  organization         Organization       @relation(fields: [organizationId], references: [id])
+  email                String             @unique
+  name                 String
+  passwordHash         String
+  role                 Role
+  active               Boolean            @default(true)
+  failedLogins         Int                @default(0)
+  lockedUntil          DateTime?
+  totpSecretEnc        String?
+  totpEnabledAt        DateTime?
+  totpLastStep         Int?
+  /// Demo accounts only (set by the demo seed, never through the API): the role's mandatory second factor is waived.
+  twoFactorExempt      Boolean            @default(false)
+  backupCodes          String[]
+  lastLoginAt          DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  farms                UserFarm[]
+  refreshTokens        RefreshToken[]
+  passwordResets       PasswordReset[]
+  loginLogs            LoginLog[]
+  auditLogs            AuditLog[]
+  responsibleFor       AnimalBatch[]
+  batchEvents          BatchEvent[]
+  stockMovements       StockMovement[]
+  inventoriesCreated   InventorySession[] @relation("InventoryCreatedBy")
+  inventoriesValidated InventorySession[] @relation("InventoryValidatedBy")
+  purchasesRequested   Purchase[]         @relation("PurchaseRequestedBy")
+  purchasesValidated   Purchase[]         @relation("PurchaseValidatedBy")
+  purchasesOrdered     Purchase[]         @relation("PurchaseOrderedBy")
+  employee             Employee[]
+  alertAcks            AlertAck[]
+  attendancesEntered   Attendance[]
+  tasksCreated         Task[]             @relation("TaskCreatedBy")
+  tasksCompleted       Task[]             @relation("TaskCompletedBy")
+  purchasesReceived    Purchase[]         @relation("PurchaseReceivedBy")
+  purchasesCancelled   Purchase[]         @relation("PurchaseCancelledBy")
+  supplierPayments     SupplierPayment[]
+  healthActs           HealthAct[]
+  quotesCreated        Quote[]            @relation("QuoteCreatedBy")
+  quotesSent           Quote[]            @relation("QuoteSentBy")
+  quotesDecided        Quote[]            @relation("QuoteDecidedBy")
+  invoicesCreated      Invoice[]          @relation("InvoiceCreatedBy")
+  invoicesIssued       Invoice[]          @relation("InvoiceIssuedBy")
+  invoicesCancelled    Invoice[]          @relation("InvoiceCancelledBy")
+  customerPayments     CustomerPayment[]
+  creditNotes          CreditNote[]
+  financeEntries       FinanceEntry[]
+  maintenancesCreated  Maintenance[]
+  breakdownsReported   Breakdown[]
 }
 
 model UserFarm {
@@ -228,4 +398,1505 @@ model Setting {
   updatedAt      DateTime     @updatedAt
 
   @@unique([organizationId, key])
+}
+
+model Breed {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  name           String
+  species        Species
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  batches        AnimalBatch[]
+  animals        Animal[]
+
+  @@unique([organizationId, species, name])
+}
+
+enum BatchSourceType {
+  HATCH
+  FARROWING
+}
+
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model AnimalBatch {
+  id                  String             @id @default(cuid())
+  farmId              String
+  farm                Farm               @relation(fields: [farmId], references: [id])
+  code                String
+  species             Species
+  type                BatchType
+  breedId             String?
+  breed               Breed?             @relation(fields: [breedId], references: [id], onDelete: Restrict)
+  buildingId          String
+  building            Building           @relation(fields: [buildingId], references: [id])
+  entryDate           DateTime           @db.Date
+  initialCount        Int
+  supplierName        String?
+  purchasePrice       Decimal?           @db.Decimal(14, 2)
+  responsibleId       String?
+  responsible         User?              @relation(fields: [responsibleId], references: [id], onDelete: Restrict)
+  status              BatchStatus        @default(EN_COURS)
+  closedAt            DateTime?
+  /// What created the batch: a hatch (`sourceId` = incubation) or a farrowing
+  /// (`sourceId` = breeding record). Null for a purchased lot. Herd reads it to
+  /// freeze the count and entry date of such a batch without importing eggs/breeding.
+  sourceType          BatchSourceType?
+  sourceId            String?
+  /// Sow of a piglet batch.
+  motherAnimalId      String?
+  mother              Animal?            @relation("SowLitters", fields: [motherAnimalId], references: [id], onDelete: Restrict)
+  notes               String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  events              BatchEvent[]       @relation("BatchEvents")
+  relatedEvents       BatchEvent[]       @relation("RelatedBatch")
+  weighings           Weighing[]
+  eggProductions      EggProduction[]
+  feedDistributions   FeedDistribution[]
+  waterConsumptions   WaterConsumption[]
+  sourceOfIncubations Incubation[]       @relation("IncubationSource")
+  hatchedFrom         Incubation?        @relation("IncubationChicks")
+  litterOf            BreedingRecord?    @relation("BreedingLitter")
+  healthActs          HealthAct[]
+  tasks               Task[]
+  quarantines         Quarantine[]
+  healthIncidents     HealthIncident[]
+  quoteLines          QuoteLine[]
+  invoiceLines        InvoiceLine[]
+  financeEntries      FinanceEntry[]
+
+  @@unique([farmId, code])
+  @@index([farmId])
+  @@index([breedId])
+  @@index([buildingId])
+  @@index([responsibleId])
+  @@index([motherAnimalId])
+}
+
+model BatchEvent {
+  id             String         @id @default(cuid())
+  farmId         String
+  farm           Farm           @relation(fields: [farmId], references: [id])
+  batchId        String
+  batch          AnimalBatch    @relation("BatchEvents", fields: [batchId], references: [id])
+  date           DateTime       @db.Date
+  type           BatchEventType
+  quantity       Int
+  cause          String?
+  note           String?
+  relatedBatchId String?
+  relatedBatch   AnimalBatch?   @relation("RelatedBatch", fields: [relatedBatchId], references: [id], onDelete: Restrict)
+  sourceType     String?
+  sourceId       String?
+  createdById    String
+  createdBy      User           @relation(fields: [createdById], references: [id])
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([farmId])
+  @@index([batchId, date])
+  @@index([relatedBatchId])
+  @@index([sourceType, sourceId])
+  @@index([createdById])
+}
+
+model Weighing {
+  id             String      @id @default(cuid())
+  farmId         String
+  farm           Farm        @relation(fields: [farmId], references: [id])
+  batchId        String
+  batch          AnimalBatch @relation(fields: [batchId], references: [id])
+  date           DateTime    @db.Date
+  sampleSize     Int
+  averageWeightG Int
+  note           String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([farmId])
+  @@index([batchId, date])
+}
+
+enum IncubationStatus {
+  EN_COURS
+  ECLOSE
+  ECHEC
+}
+
+model EggProduction {
+  id           String      @id @default(cuid())
+  farmId       String
+  farm         Farm        @relation(fields: [farmId], references: [id])
+  batchId      String
+  batch        AnimalBatch @relation(fields: [batchId], references: [id])
+  date         DateTime    @db.Date
+  collected    Int
+  broken       Int         @default(0)
+  downgraded   Int         @default(0)
+  toIncubation Int         @default(0)
+  note         String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@unique([batchId, date])
+  @@index([farmId])
+  @@index([farmId, date])
+}
+
+model Incubation {
+  id                String           @id @default(cuid())
+  farmId            String
+  farm              Farm             @relation(fields: [farmId], references: [id])
+  code              String
+  sourceBatchId     String?
+  sourceBatch       AnimalBatch?     @relation("IncubationSource", fields: [sourceBatchId], references: [id], onDelete: Restrict)
+  incubator         String?
+  startDate         DateTime         @db.Date
+  eggsSet           Int
+  candlingDate      DateTime?        @db.Date
+  fertileEggs       Int?
+  expectedHatchDate DateTime         @db.Date
+  status            IncubationStatus @default(EN_COURS)
+  hatchDate         DateTime?        @db.Date
+  chicksHatched     Int?
+  chickBatchId      String?          @unique
+  chickBatch        AnimalBatch?     @relation("IncubationChicks", fields: [chickBatchId], references: [id], onDelete: Restrict)
+  note              String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@unique([farmId, code])
+  @@index([farmId])
+  @@index([sourceBatchId])
+}
+
+model Animal {
+  id              String            @id @default(cuid())
+  farmId          String
+  farm            Farm              @relation(fields: [farmId], references: [id])
+  tag             String
+  category        AnimalCategory
+  breedId         String?
+  breed           Breed?            @relation(fields: [breedId], references: [id], onDelete: Restrict)
+  sex             AnimalSex
+  birthDate       DateTime?         @db.Date
+  sireId          String?
+  sire            Animal?           @relation("Sire", fields: [sireId], references: [id], onDelete: Restrict)
+  damId           String?
+  dam             Animal?           @relation("Dam", fields: [damId], references: [id], onDelete: Restrict)
+  buildingId      String
+  building        Building          @relation(fields: [buildingId], references: [id])
+  status          AnimalStatus      @default(ACTIF)
+  exitDate        DateTime?         @db.Date
+  exitReason      AnimalExitReason?
+  /// What sold the animal (`SALE` + the invoice id, `exitSourceLabel` = its number): set only with `exitReason = VENDU`, together or not at all.
+  exitSourceType  String?
+  exitSourceId    String?
+  exitSourceLabel String?
+  notes           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  sired           Animal[]          @relation("Sire")
+  born            Animal[]          @relation("Dam")
+  weighings       AnimalWeighing[]
+  heats           Heat[]
+  breedings       BreedingRecord[]  @relation("BreedingSow")
+  services        BreedingRecord[]  @relation("BreedingBoar")
+  litters         AnimalBatch[]     @relation("SowLitters")
+  healthActs      HealthAct[]
+  quarantines     Quarantine[]
+  quoteLines      QuoteLine[]
+  invoiceLines    InvoiceLine[]
+
+  @@unique([farmId, tag])
+  @@index([farmId])
+  @@index([breedId])
+  @@index([sireId])
+  @@index([damId])
+  @@index([buildingId])
+  @@index([exitSourceType, exitSourceId])
+}
+
+model AnimalWeighing {
+  id        String   @id @default(cuid())
+  farmId    String
+  farm      Farm     @relation(fields: [farmId], references: [id])
+  animalId  String
+  animal    Animal   @relation(fields: [animalId], references: [id])
+  date      DateTime @db.Date
+  weightKg  Decimal  @db.Decimal(6, 1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([farmId])
+  @@index([animalId, date])
+}
+
+model Heat {
+  id        String   @id @default(cuid())
+  farmId    String
+  farm      Farm     @relation(fields: [farmId], references: [id])
+  animalId  String
+  animal    Animal   @relation(fields: [animalId], references: [id])
+  date      DateTime @db.Date
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([farmId])
+  @@index([animalId, date])
+}
+
+model BreedingRecord {
+  id                    String         @id @default(cuid())
+  farmId                String
+  farm                  Farm           @relation(fields: [farmId], references: [id])
+  sowId                 String
+  sow                   Animal         @relation("BreedingSow", fields: [sowId], references: [id])
+  method                BreedingMethod
+  boarId                String?
+  boar                  Animal?        @relation("BreedingBoar", fields: [boarId], references: [id], onDelete: Restrict)
+  semenLabel            String?
+  serviceDate           DateTime       @db.Date
+  expectedFarrowingDate DateTime       @db.Date
+  status                BreedingStatus @default(GESTATION)
+  farrowingDate         DateTime?      @db.Date
+  bornTotal             Int?
+  bornAlive             Int?
+  stillborn             Int?
+  litterBatchId         String?        @unique
+  litterBatch           AnimalBatch?   @relation("BreedingLitter", fields: [litterBatchId], references: [id], onDelete: Restrict)
+  weaningDate           DateTime?      @db.Date
+  /// The moment the weaning was recorded: it has a position in its day, like a ledger operation.
+  weanedAt              DateTime?
+  weanedCount           Int?
+  failureDate           DateTime?      @db.Date
+  note                  String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, serviceDate])
+  @@index([sowId])
+  @@index([boarId])
+}
+
+enum FeedKind {
+  MATIERE_PREMIERE
+  ALIMENT_COMPLET
+}
+
+model FeedProduct {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  name           String
+  kind           FeedKind
+  unit           String             @default("kg")
+  unitCost       Decimal            @db.Decimal(12, 2)
+  active         Boolean            @default(true)
+  /// The stock article this feed is drawn from (category ALIMENT, kg); null = no stock, the catalogue price applies.
+  stockItemId    String?            @unique
+  stockItem      StockItem?         @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  formulaItems   FeedFormulaItem[]
+  distributions  FeedDistribution[]
+
+  @@unique([organizationId, name])
+}
+
+model FeedFormula {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  name           String
+  species        Species
+  stage          String
+  active         Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  items          FeedFormulaItem[]
+  distributions  FeedDistribution[]
+
+  @@unique([organizationId, name])
+}
+
+model FeedFormulaItem {
+  id            String      @id @default(cuid())
+  formulaId     String
+  formula       FeedFormula @relation(fields: [formulaId], references: [id], onDelete: Cascade)
+  feedProductId String
+  feedProduct   FeedProduct @relation(fields: [feedProductId], references: [id], onDelete: Restrict)
+  percentage    Decimal     @db.Decimal(5, 2)
+
+  @@unique([formulaId, feedProductId])
+  @@index([feedProductId])
+}
+
+model FeedDistribution {
+  id            String       @id @default(cuid())
+  farmId        String
+  farm          Farm         @relation(fields: [farmId], references: [id])
+  date          DateTime     @db.Date
+  batchId       String?
+  batch         AnimalBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  buildingId    String?
+  building      Building?    @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  feedProductId String?
+  feedProduct   FeedProduct? @relation(fields: [feedProductId], references: [id], onDelete: Restrict)
+  formulaId     String?
+  formula       FeedFormula? @relation(fields: [formulaId], references: [id], onDelete: Restrict)
+  quantityKg    Decimal      @db.Decimal(10, 2)
+  /// SNAPSHOT written at entry time (product cost, or formula cost per kg; for stock-linked feed, what the ledger valued the exits at that moment). Later price changes never rewrite it, and neither does the ledger when it re-costs exits: what the screens show is the CURRENT cost (see FeedService.currentCosts): the ledger's exits for the stock-valued part plus `unlinkedCost`.
+  unitCost      Decimal      @db.Decimal(12, 2)
+  /// SNAPSHOT of the whole cost at entry time (stock-valued part + `unlinkedCost`).
+  cost          Decimal      @db.Decimal(14, 2)
+  /// The part of the cost that is NOT valued by the stock ledger: unlinked ingredients at their catalogue price x share, as written at entry (exact, 4 decimals). 0 for a feed fully linked to stock.
+  unlinkedCost  Decimal      @default(0) @db.Decimal(16, 4)
+  note          String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, date])
+  @@index([batchId])
+  @@index([buildingId])
+  @@index([feedProductId])
+  @@index([formulaId])
+}
+
+model WaterConsumption {
+  id         String       @id @default(cuid())
+  farmId     String
+  farm       Farm         @relation(fields: [farmId], references: [id])
+  date       DateTime     @db.Date
+  batchId    String?
+  batch      AnimalBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  buildingId String?
+  building   Building?    @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  liters     Decimal      @db.Decimal(10, 2)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([batchId, date])
+  @@unique([buildingId, date])
+  @@index([farmId])
+  @@index([farmId, date])
+  @@index([batchId])
+  @@index([buildingId])
+}
+
+enum StockCategory {
+  ALIMENT
+  MEDICAMENT
+  VACCIN
+  MATERIEL
+  CONSOMMABLE
+}
+
+enum StockMovementType {
+  ENTREE
+  SORTIE
+  AJUSTEMENT
+  /// Reserved: one stock per farm, no route writes a transfer.
+  TRANSFERT_SORTIE
+  TRANSFERT_ENTREE
+}
+
+enum StockReason {
+  ACHAT
+  CONSOMMATION
+  TRAITEMENT
+  INVENTAIRE
+  PERTE
+  AUTRE
+  /// A sale of stock (invoice line): an exit at the running average cost.
+  VENTE
+  /// Goods returned by a customer (credit note with return): an entry at the sale's cost.
+  RETOUR
+}
+
+enum InventoryStatus {
+  BROUILLON
+  VALIDEE
+}
+
+/// An article of the organisation's catalogue; its quantity per farm is the sum of that farm's movements.
+model StockItem {
+  id             String                @id @default(cuid())
+  organizationId String
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  category       StockCategory
+  unit           String
+  active         Boolean               @default(true)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  farmItems      FarmStockItem[]
+  batches        StockBatch[]
+  movements      StockMovement[]
+  inventoryLines InventoryLine[]
+  feedProduct    FeedProduct?
+  purchaseItems  PurchaseItem[]
+  quoteLines     QuoteLine[]
+  invoiceLines   InvoiceLine[]
+  healthActs     HealthAct[]
+  planItems      VaccinationPlanItem[]
+
+  @@unique([organizationId, name])
+}
+
+/// The thresholds of one article in one farm; also the row lock that serialises every change to that (farm, article) stock.
+model FarmStockItem {
+  id          String    @id @default(cuid())
+  farmId      String
+  farm        Farm      @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  stockItemId String
+  stockItem   StockItem @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  minQty      Decimal   @default(0) @db.Decimal(12, 2)
+  maxQty      Decimal?  @db.Decimal(12, 2)
+  /// Cache of the ledger replay, written by the stock ledger under this row's lock at every commit: the sum of the pair's movements.
+  quantity    Decimal   @default(0) @db.Decimal(14, 2)
+  /// Cache of the weighted-average cost at full replay precision. NULL = not computed yet (rows that predate the cache): readers replay such a pair, the next write persists it.
+  averageCost Decimal?  @db.Decimal(40, 20)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([farmId, stockItemId])
+  @@index([farmId])
+  @@index([stockItemId])
+}
+
+/// A lot received (one per reception line); its quantity is the sum of the movements that carry it.
+model StockBatch {
+  id           String          @id @default(cuid())
+  farmId       String
+  farm         Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  stockItemId  String
+  stockItem    StockItem       @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  lotNumber    String?
+  expiryDate   DateTime?       @db.Date
+  receivedDate DateTime        @db.Date
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  movements    StockMovement[]
+  healthActs   HealthAct[]
+
+  @@index([farmId])
+  @@index([stockItemId])
+  @@index([farmId, stockItemId])
+}
+
+model StockMovement {
+  id           String            @id @default(cuid())
+  farmId       String
+  farm         Farm              @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  stockItemId  String
+  stockItem    StockItem         @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  stockBatchId String?
+  stockBatch   StockBatch?       @relation(fields: [stockBatchId], references: [id], onDelete: Restrict)
+  date         DateTime          @db.Date
+  type         StockMovementType
+  /// Signed: positive in, negative out.
+  quantity     Decimal           @db.Decimal(12, 2)
+  /// An entry's own cost; for an exit, the weighted-average cost at that point of the history (rewritten when the history changes).
+  unitCost     Decimal           @db.Decimal(12, 2)
+  reason       StockReason
+  /// The operation that wrote it (FEED_DISTRIBUTION, HEALTH_ACT, PURCHASE, INVENTORY...); null for a hand-entered movement.
+  sourceType   String?
+  sourceId     String?
+  /// Shared by the pieces of one operation (FEFO may split an exit across lots); a movement written alone carries its own id.
+  operationId  String
+  /// The exit was asked from this very lot (not picked by FEFO): an edit keeps it on that lot.
+  lotExplicit  Boolean           @default(false)
+  note         String?
+  createdById  String
+  createdBy    User              @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([farmId])
+  @@index([stockItemId])
+  @@index([stockBatchId])
+  @@index([createdById])
+  @@index([farmId, stockItemId, date])
+  @@index([sourceType, sourceId])
+  @@index([operationId])
+}
+
+model InventorySession {
+  id            String          @id @default(cuid())
+  farmId        String
+  farm          Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  date          DateTime        @db.Date
+  status        InventoryStatus @default(BROUILLON)
+  note          String?
+  createdById   String
+  createdBy     User            @relation("InventoryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  validatedById String?
+  validatedBy   User?           @relation("InventoryValidatedBy", fields: [validatedById], references: [id], onDelete: Restrict)
+  validatedAt   DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  lines         InventoryLine[]
+
+  @@index([farmId])
+  @@index([createdById])
+  @@index([validatedById])
+}
+
+model InventoryLine {
+  id             String           @id @default(cuid())
+  sessionId      String
+  session        InventorySession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  stockItemId    String
+  stockItem      StockItem        @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  theoreticalQty Decimal          @db.Decimal(12, 2)
+  countedQty     Decimal          @db.Decimal(12, 2)
+
+  @@unique([sessionId, stockItemId])
+  @@index([stockItemId])
+}
+
+enum PurchaseStatus {
+  DEMANDE
+  VALIDEE
+  COMMANDEE
+  RECUE
+  PAYEE
+  ANNULEE
+}
+
+enum PaymentMethod {
+  ESPECES
+  VIREMENT
+  MOBILE_MONEY
+  CHEQUE
+}
+
+/// Organisation master data (not farm-scoped).
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model Supplier {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  products       String?
+  phone          String?
+  email          String?
+  address        String?
+  active         Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  purchases      Purchase[]
+  maintenances   Maintenance[]
+
+  @@unique([organizationId, name])
+}
+
+/// What an expense or a revenue is about; a purchase line snapshots its category at reception.
+enum FinanceCategory {
+  ANIMAUX
+  ALIMENT
+  SANTE
+  MATERIEL
+  CONSOMMABLES
+  SALAIRES
+  ENERGIE
+  EAU
+  TRANSPORT
+  ENTRETIEN
+  AUTRE_CHARGE
+  VENTE_ANIMAUX
+  VENTE_OEUFS
+  VENTE_ARTICLES
+  PRESTATIONS
+  AUTRE_RECETTE
+}
+
+/// The branch of the farm a document belongs to (GENERAL = shared charges).
+enum Activity {
+  AVICOLE
+  PORCIN
+  GENERAL
+}
+
+/// A purchase request (DA-NNNN) that becomes an order (BC-NNNN), is received into the stock ledger, then paid.
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model Purchase {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId         String
+  farm           Farm              @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  supplierId     String
+  supplier       Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  /// DA-NNNN, assigned at creation.
+  reference      String
+  /// BC-NNNN, assigned at order.
+  orderNumber    String?
+  date           DateTime          @db.Date
+  status         PurchaseStatus    @default(DEMANDE)
+  requestedById  String
+  requestedBy    User              @relation("PurchaseRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  validatedById  String?
+  validatedBy    User?             @relation("PurchaseValidatedBy", fields: [validatedById], references: [id], onDelete: Restrict)
+  validatedAt    DateTime?
+  orderedById    String?
+  orderedBy      User?             @relation("PurchaseOrderedBy", fields: [orderedById], references: [id], onDelete: Restrict)
+  orderedAt      DateTime?
+  receivedById   String?
+  receivedBy     User?             @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
+  receivedAt     DateTime?
+  receivedDate   DateTime?         @db.Date
+  cancelledById  String?
+  cancelledBy    User?             @relation("PurchaseCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  cancelledAt    DateTime?
+  cancelReason   String?
+  note           String?
+  activity       Activity          @default(GENERAL)
+  /// Σ of the line amounts (received quantities once received); written only by PurchasesService from common/money.ts.
+  amount         Decimal           @default(0) @db.Decimal(14, 2)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  items          PurchaseItem[]
+  payments       SupplierPayment[]
+
+  @@unique([organizationId, reference])
+  @@unique([organizationId, orderNumber])
+  @@index([farmId])
+  @@index([supplierId])
+  @@index([requestedById])
+  @@index([validatedById])
+  @@index([orderedById])
+  @@index([receivedById])
+  @@index([cancelledById])
+  @@index([farmId, status])
+  @@index([farmId, date])
+}
+
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model PurchaseItem {
+  id               String           @id @default(cuid())
+  purchaseId       String
+  purchase         Purchase         @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  stockItemId      String
+  stockItem        StockItem        @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  /// Order of the line on the document.
+  position         Int
+  quantity         Decimal          @db.Decimal(12, 2)
+  unitPrice        Decimal          @db.Decimal(12, 2)
+  receivedQuantity Decimal?         @db.Decimal(12, 2)
+  /// round(COALESCE(receivedQuantity, quantity) × unitPrice, 2), CHECKed in SQL.
+  amount           Decimal          @db.Decimal(14, 2)
+  /// Snapshot at reception of the article's category (it is mutable); null until received, and for a line received at 0.
+  expenseCategory  FinanceCategory?
+  lotNumber        String?
+  expiryDate       DateTime?        @db.Date
+
+  @@unique([purchaseId, position])
+  @@index([stockItemId])
+}
+
+model SupplierPayment {
+  id          String        @id @default(cuid())
+  farmId      String
+  farm        Farm          @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  purchaseId  String
+  purchase    Purchase      @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  date        DateTime      @db.Date
+  amount      Decimal       @db.Decimal(14, 2)
+  method      PaymentMethod
+  reference   String?
+  createdById String
+  createdBy   User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime      @default(now())
+
+  @@index([farmId])
+  @@index([purchaseId])
+  @@index([createdById])
+}
+
+enum HealthActType {
+  VACCINATION
+  TRAITEMENT
+  DESINFECTION
+  DIAGNOSTIC
+}
+
+/// `EN_RETARD` is derived (planned and dated before today), never stored.
+enum HealthActStatus {
+  PLANIFIE
+  REALISE
+  ANNULE
+}
+
+enum QuarantineStatus {
+  EN_COURS
+  LEVEE
+}
+
+enum IncidentSeverity {
+  FAIBLE
+  MOYENNE
+  GRAVE
+}
+
+enum IncidentStatus {
+  OUVERT
+  CLOS
+}
+
+enum BiosecurityType {
+  NETTOYAGE
+  DESINFECTION
+  PEDILUVE
+  VISITEUR
+}
+
+/// A vaccination, treatment, disinfection or diagnosis on exactly one lot, animal or building (a disinfection: a building only).
+/// A done act with a stock article and a quantity consumes the stock through the ledger (source HEALTH_ACT, this row's id).
+model HealthAct {
+  id             String           @id @default(cuid())
+  farmId         String
+  farm           Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  /// The planned date, or the day it was done for an act created as done.
+  date           DateTime         @db.Date
+  type           HealthActType
+  batchId        String?
+  batch          AnimalBatch?     @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  animalId       String?
+  animal         Animal?          @relation(fields: [animalId], references: [id], onDelete: Restrict)
+  buildingId     String?
+  building       Building?        @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  stockItemId    String?
+  stockItem      StockItem?       @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  /// The product lot the exit was asked from; null = nearest expiry first.
+  stockBatchId   String?
+  stockBatch     StockBatch?      @relation(fields: [stockBatchId], references: [id], onDelete: Restrict)
+  productName    String?
+  dose           String?
+  quantity       Decimal?         @db.Decimal(12, 2)
+  durationDays   Int?
+  withdrawalDays Int?
+  veterinarian   String?
+  symptoms       String?
+  diagnosis      String?
+  status         HealthActStatus  @default(PLANIFIE)
+  /// Set exactly while the act is REALISE.
+  doneDate       DateTime?        @db.Date
+  /// Entered as done (its date is the day it was done) rather than completed from a planned act.
+  enteredDone    Boolean          @default(false)
+  planId         String?
+  plan           VaccinationPlan? @relation(fields: [planId], references: [id], onDelete: Restrict)
+  note           String?
+  createdById    String
+  createdBy      User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, date])
+  @@index([farmId, status])
+  @@index([batchId])
+  @@index([animalId])
+  @@index([buildingId])
+  @@index([stockItemId])
+  @@index([stockBatchId])
+  @@index([planId])
+  @@index([createdById])
+}
+
+/// Organisation master data: a vaccination programme applied to lots of one species.
+model VaccinationPlan {
+  id             String                @id @default(cuid())
+  organizationId String
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  species        Species
+  /// Lot type the plan is meant for; null = any type of the species.
+  type           BatchType?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  items          VaccinationPlanItem[]
+  acts           HealthAct[]
+
+  @@unique([organizationId, name])
+}
+
+model VaccinationPlanItem {
+  id          String          @id @default(cuid())
+  planId      String
+  plan        VaccinationPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  /// Days after the lot's entry date.
+  ageDays     Int
+  productName String
+  stockItemId String?
+  stockItem   StockItem?      @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  dose        String?
+
+  @@index([planId])
+  @@index([stockItemId])
+}
+
+model Quarantine {
+  id        String           @id @default(cuid())
+  farmId    String
+  farm      Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  batchId   String?
+  batch     AnimalBatch?     @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  animalId  String?
+  animal    Animal?          @relation(fields: [animalId], references: [id], onDelete: Restrict)
+  startDate DateTime         @db.Date
+  /// Planned end while EN_COURS; the day it was lifted once LEVEE.
+  endDate   DateTime?        @db.Date
+  reason    String
+  status    QuarantineStatus @default(EN_COURS)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, startDate])
+  @@index([batchId])
+  @@index([animalId])
+}
+
+model HealthIncident {
+  id          String           @id @default(cuid())
+  farmId      String
+  farm        Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  date        DateTime         @db.Date
+  title       String
+  description String?
+  severity    IncidentSeverity
+  batchId     String?
+  batch       AnimalBatch?     @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  buildingId  String?
+  building    Building?        @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  status      IncidentStatus   @default(OUVERT)
+  /// Set exactly while the incident is CLOS.
+  closedAt    DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, date])
+  @@index([batchId])
+  @@index([buildingId])
+}
+
+model BiosecurityLog {
+  id          String          @id @default(cuid())
+  farmId      String
+  farm        Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  date        DateTime        @db.Date
+  type        BiosecurityType
+  buildingId  String?
+  building    Building?       @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  productName String?
+  visitorName String?
+  note        String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, date])
+  @@index([buildingId])
+}
+
+/// Highest number ever handed out per organisation and kind: only goes up, so a deleted number is never reused.
+model DocumentCounter {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  /// DA|BC|DV|FA|AV|RC (purchase request, order, quote, invoice, credit note, receipt).
+  kind           String
+  last           Int
+
+  @@id([organizationId, kind])
+}
+
+enum CustomerType {
+  PARTICULIER
+  REVENDEUR
+  RESTAURANT
+  GROSSISTE
+}
+
+/// What a sale line sells: a lot's birds or piglets, one tracked animal, eggs of a lot, a stock article, or a service.
+enum SaleLineKind {
+  LOT
+  ANIMAL
+  OEUFS
+  ARTICLE
+  SERVICE
+}
+
+/// `EXPIRE` is derived (sent and past its validity), never stored.
+enum QuoteStatus {
+  BROUILLON
+  ENVOYE
+  ACCEPTE
+  REFUSE
+  FACTURE
+}
+
+enum InvoiceStatus {
+  BROUILLON
+  EMISE
+  PARTIELLE
+  SOLDEE
+  ANNULEE
+}
+
+enum CustomerPaymentKind {
+  ENCAISSEMENT
+  REMBOURSEMENT
+}
+
+/// Organisation master data (not farm-scoped).
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model Customer {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  type           CustomerType
+  phone          String?
+  email          String?
+  city           String?
+  address        String?
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  quotes         Quote[]
+  invoices       Invoice[]
+
+  @@unique([organizationId, name])
+}
+
+/// A quote (DV-NNNN): lines naming their source, no ledger effect. Converted into an invoice draft (the invoice's `quoteId` is the only link).
+model Quote {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId         String
+  farm           Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  customerId     String
+  customer       Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  /// DV-NNNN, assigned at creation.
+  reference      String
+  date           DateTime     @db.Date
+  validUntil     DateTime?    @db.Date
+  status         QuoteStatus  @default(BROUILLON)
+  /// Σ of the line amounts; written only by QuotesService from sales/sale-money.ts.
+  total          Decimal      @default(0) @db.Decimal(14, 2)
+  note           String?
+  createdById    String
+  createdBy      User         @relation("QuoteCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  sentAt         DateTime?
+  sentById       String?
+  sentBy         User?        @relation("QuoteSentBy", fields: [sentById], references: [id], onDelete: Restrict)
+  acceptedAt     DateTime?
+  refusedAt      DateTime?
+  decidedById    String?
+  decidedBy      User?        @relation("QuoteDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  /// The invoice made from this quote (the invoice's `quoteId` is the only link).
+  invoice        Invoice?     @relation("InvoiceQuote")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  lines          QuoteLine[]
+
+  @@unique([organizationId, reference])
+  @@index([farmId])
+  @@index([customerId])
+  @@index([createdById])
+  @@index([sentById])
+  @@index([decidedById])
+  @@index([farmId, status])
+  @@index([farmId, date])
+}
+
+/// The line shape shared with the invoice lines; the CHECKs in the migration tie `kind` to the source columns.
+model QuoteLine {
+  id          String       @id @default(cuid())
+  quoteId     String
+  quote       Quote        @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+  position    Int
+  kind        SaleLineKind
+  batchId     String?
+  batch       AnimalBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  animalId    String?
+  animal      Animal?      @relation(fields: [animalId], references: [id], onDelete: Restrict)
+  stockItemId String?
+  stockItem   StockItem?   @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  /// Eggs in one unit (tray or egg), snapshotted from the `eggsPerTray` setting; OEUFS lines only.
+  eggsPerUnit Int?
+  designation String
+  unit        String?
+  quantity    Decimal      @db.Decimal(12, 2)
+  unitPrice   Decimal      @db.Decimal(12, 2)
+  /// round(quantity × unitPrice, 2), CHECKed in SQL.
+  amount      Decimal      @db.Decimal(14, 2)
+  weightKg    Decimal?     @db.Decimal(12, 2)
+
+  @@unique([quoteId, position])
+  @@index([batchId])
+  @@index([animalId])
+  @@index([stockItemId])
+}
+
+/// A sales invoice. A draft has no number and touches nothing; the FA-NNNN number is assigned at issue (so issued numbers have no gaps) and kept when the invoice is cancelled.
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model Invoice {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId         String
+  farm           Farm              @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  customerId     String
+  customer       Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  /// FA-NNNN, null while a draft (CHECKed both ways with the status).
+  number         String?
+  date           DateTime          @db.Date
+  dueDate        DateTime?         @db.Date
+  status         InvoiceStatus     @default(BROUILLON)
+  /// The quote this invoice was made from.
+  quoteId        String?           @unique
+  quote          Quote?            @relation("InvoiceQuote", fields: [quoteId], references: [id], onDelete: Restrict)
+  /// Σ of the line amounts; written only by InvoicesService from sales/sale-money.ts.
+  total          Decimal           @default(0) @db.Decimal(14, 2)
+  note           String?
+  createdById    String
+  createdBy      User              @relation("InvoiceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  issuedAt       DateTime?
+  issuedById     String?
+  issuedBy       User?             @relation("InvoiceIssuedBy", fields: [issuedById], references: [id], onDelete: Restrict)
+  cancelledAt    DateTime?
+  cancelledById  String?
+  cancelledBy    User?             @relation("InvoiceCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  cancelReason   String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  lines          InvoiceLine[]
+  payments       CustomerPayment[]
+  creditNotes    CreditNote[]
+
+  @@unique([organizationId, number])
+  @@index([farmId])
+  @@index([customerId])
+  @@index([createdById])
+  @@index([issuedById])
+  @@index([cancelledById])
+  @@index([farmId, status])
+  @@index([farmId, date])
+}
+
+/// The line shape of QuoteLine, plus what the line is counted as in finance (set from sales/sale-lines.ts on every save).
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model InvoiceLine {
+  id              String           @id @default(cuid())
+  invoiceId       String
+  invoice         Invoice          @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  position        Int
+  kind            SaleLineKind
+  batchId         String?
+  batch           AnimalBatch?     @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  animalId        String?
+  animal          Animal?          @relation(fields: [animalId], references: [id], onDelete: Restrict)
+  stockItemId     String?
+  stockItem       StockItem?       @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  /// Eggs in one unit (tray or egg), snapshotted from the `eggsPerTray` setting; OEUFS lines only.
+  eggsPerUnit     Int?
+  designation     String
+  unit            String?
+  quantity        Decimal          @db.Decimal(12, 2)
+  unitPrice       Decimal          @db.Decimal(12, 2)
+  /// round(quantity × unitPrice, 2), CHECKed in SQL.
+  amount          Decimal          @db.Decimal(14, 2)
+  weightKg        Decimal?         @db.Decimal(12, 2)
+  activity        Activity
+  revenueCategory FinanceCategory
+  creditLines     CreditNoteLine[]
+
+  @@unique([invoiceId, position])
+  @@index([batchId])
+  @@index([animalId])
+  @@index([stockItemId])
+}
+
+/// A client payment: an encashment, or a refund of what a credit note left owed back. Its `RC-NNNN` is the receipt.
+/// Enforced by the service under the invoice row lock, NOT by SQL: amount <= what is due (or owed back), farm = the invoice's farm. Issuing an invoice with a payment writes two audit rows (the invoice and the payment).
+model CustomerPayment {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId         String
+  farm           Farm                @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  invoiceId      String
+  invoice        Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  /// RC-NNNN, per organisation.
+  number         String
+  kind           CustomerPaymentKind @default(ENCAISSEMENT)
+  date           DateTime            @db.Date
+  /// > 0, CHECKed in SQL.
+  amount         Decimal             @db.Decimal(14, 2)
+  method         PaymentMethod
+  reference      String?
+  createdById    String
+  createdBy      User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt      DateTime            @default(now())
+
+  @@unique([organizationId, number])
+  @@index([farmId])
+  @@index([invoiceId])
+  @@index([createdById])
+}
+
+/// A credit note (avoir): final, never edited or deleted. Its lines say how much of each invoice line it takes back.
+/// Enforced by the service under the invoice row lock, NOT by SQL: Σ credit lines of an invoice line <= that line's quantity and amount, Σ credit notes <= the invoice total, the credit note's farm = its invoice's farm.
+/// A credit note worth nothing (every line already used up by rounding) is refused (400).
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model CreditNote {
+  id             String           @id @default(cuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId         String
+  farm           Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  invoiceId      String
+  invoice        Invoice          @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  /// AV-NNNN, per organisation.
+  number         String
+  date           DateTime         @db.Date
+  reason         String
+  /// The goods came back: lots, eggs and articles re-enter their ledgers at `date`.
+  withReturn     Boolean
+  /// Σ of the line amounts, > 0.
+  total          Decimal          @db.Decimal(14, 2)
+  createdById    String
+  createdBy      User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt      DateTime         @default(now())
+  lines          CreditNoteLine[]
+
+  @@unique([organizationId, number])
+  @@index([farmId])
+  @@index([invoiceId])
+  @@index([createdById])
+  @@index([farmId, date])
+}
+
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model CreditNoteLine {
+  id            String      @id @default(cuid())
+  creditNoteId  String
+  creditNote    CreditNote  @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  invoiceLineId String
+  invoiceLine   InvoiceLine @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict)
+  quantity      Decimal     @db.Decimal(12, 2)
+  /// From `creditLineAmount` only; 0 is allowed when the line's amount is already used up.
+  amount        Decimal     @db.Decimal(14, 2)
+
+  @@unique([creditNoteId, invoiceLineId])
+  @@index([invoiceLineId])
+}
+
+enum FinanceKind {
+  DEPENSE
+  RECETTE
+}
+
+/// A manual finance entry (salaries, energy, ...). Everything else the finance screens list is derived at read time from its documents by the SQL view "FinanceLedgerView" (not modelled here: nothing writes it).
+/// READ BY "FinanceLedgerView" (see the header): changing a column it reads means dropping the view, migrating, recreating it.
+model FinanceEntry {
+  id          String          @id @default(cuid())
+  farmId      String
+  farm        Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  date        DateTime        @db.Date
+  kind        FinanceKind
+  label       String
+  activity    Activity
+  category    FinanceCategory
+  /// > 0, CHECKed in SQL (a credit note is negative only in the view).
+  amount      Decimal         @db.Decimal(14, 2)
+  /// The lot an expense is attributed to (DEPENSE on AVICOLE / PORCIN only, CHECKed in SQL).
+  batchId     String?
+  batch       AnimalBatch?    @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  note        String?
+  createdById String
+  createdBy   User            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([farmId, date])
+  @@index([batchId])
+  @@index([createdById])
+}
+
+enum ContractType {
+  CDI
+  CDD
+  JOURNALIER
+  STAGE
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  CONGE
+  MALADIE
+}
+
+/// A member of a farm's staff (master data). He needs no account: `userId` links him to ONE user of the farm when he has one.
+/// CHECKed in SQL: monthlySalary >= 0; endDate is null or on/after hireDate.
+model Employee {
+  id            String       @id @default(cuid())
+  farmId        String
+  farm          Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  /// As shown on screens, e.g. « Kodjo A. ».
+  name          String
+  fullName      String?
+  jobTitle      String
+  phone         String?
+  contractType  ContractType
+  hireDate      DateTime     @db.Date
+  endDate       DateTime?    @db.Date
+  /// Visible only with finance:read.
+  monthlySalary Decimal?     @db.Decimal(12, 2)
+  userId        String?
+  user          User?        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  note          String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  attendances   Attendance[]
+  tasks         Task[]
+
+  @@unique([farmId, name])
+  @@unique([farmId, userId])
+  @@index([farmId])
+  @@index([userId])
+}
+
+/// One day of one employee (daily entry). CHECKed in SQL: hours is null or in (0, 24] and only for PRESENT.
+model Attendance {
+  id          String           @id @default(cuid())
+  farmId      String
+  farm        Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  employeeId  String
+  employee    Employee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  date        DateTime         @db.Date
+  status      AttendanceStatus
+  hours       Decimal?         @db.Decimal(4, 2)
+  note        String?
+  createdById String
+  createdBy   User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([farmId, date])
+  @@index([createdById])
+}
+
+enum TaskStatus {
+  A_FAIRE
+  EN_COURS
+  TERMINEE
+}
+
+/// Declared in increasing urgency: ordering by it descending puts URGENTE first.
+enum TaskPriority {
+  NORMALE
+  HAUTE
+  URGENTE
+}
+
+enum TaskRecurrence {
+  AUCUNE
+  QUOTIDIENNE
+  HEBDOMADAIRE
+  MENSUELLE
+}
+
+/// A farm task (daily entry). CHECKed in SQL: dueTime is HH:mm, at most one of batchId / buildingId / equipmentId,
+/// completedDate is set exactly while TERMINEE, proofPath and proofMime are both set or both null.
+model Task {
+  id             String         @id @default(cuid())
+  farmId         String
+  farm           Farm           @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  title          String
+  description    String?
+  assigneeId     String?
+  assignee       Employee?      @relation(fields: [assigneeId], references: [id], onDelete: Restrict)
+  dueDate        DateTime       @db.Date
+  /// HH:mm
+  dueTime        String?
+  priority       TaskPriority   @default(NORMALE)
+  status         TaskStatus     @default(A_FAIRE)
+  recurrence     TaskRecurrence @default(AUCUNE)
+  /// Day of the month a MENSUELLE series is anchored on (1-31), so 31 Jan, 28 Feb, 31 Mar do not drift to the 28th. Null until the first completion.
+  recurrenceDay  Int?
+  batchId        String?
+  batch          AnimalBatch?   @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  buildingId     String?
+  building       Building?      @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  equipmentId    String?
+  equipment      Equipment?     @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  startedAt      DateTime?
+  /// Set exactly while TERMINEE.
+  completedDate  DateTime?      @db.Date
+  completedById  String?
+  completedBy    User?          @relation("TaskCompletedBy", fields: [completedById], references: [id], onDelete: Restrict)
+  /// Relative to UPLOAD_DIR; never a client-supplied name.
+  proofPath      String?
+  proofMime      String?
+  /// The occurrence this one was generated from when that one was completed.
+  previousTaskId String?        @unique
+  previousTask   Task?          @relation("TaskRecurrence", fields: [previousTaskId], references: [id], onDelete: Restrict)
+  nextTask       Task?          @relation("TaskRecurrence")
+  createdById    String
+  createdBy      User           @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([farmId])
+  @@index([farmId, status])
+  @@index([farmId, dueDate])
+  @@index([assigneeId])
+  @@index([batchId])
+  @@index([buildingId])
+  @@index([equipmentId])
+  @@index([completedById])
+  @@index([createdById])
+}
+
+enum EquipmentType {
+  COUVEUSE
+  BALANCE
+  POMPE
+  GROUPE_ELECTROGENE
+  VENTILATEUR
+  CHAUFFAGE
+  ABREUVOIR
+  MANGEOIRE
+  VEHICULE
+  AUTRE
+}
+
+/// `EN_PANNE` is entered only by declaring a breakdown and left only by a corrective intervention that repairs it.
+enum EquipmentCondition {
+  BON
+  A_SURVEILLER
+  EN_PANNE
+}
+
+enum MaintenanceKind {
+  PREVENTIVE
+  CORRECTIVE
+}
+
+/// A piece of equipment of a farm, at a site or in a building (or nowhere yet). Never deleted once it has history: it is retired.
+model Equipment {
+  id                      String             @id @default(cuid())
+  farmId                  String
+  farm                    Farm               @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  /// READ BY FinanceLedgerView (label of a maintenance expense).
+  name                    String
+  type                    EquipmentType
+  siteId                  String?
+  site                    Site?              @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  /// READ BY FinanceLedgerView (activity of a maintenance expense).
+  buildingId              String?
+  building                Building?          @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  brand                   String?
+  serialNumber            String?
+  purchaseDate            DateTime?          @db.Date
+  maintenanceIntervalDays Int?
+  firstMaintenanceDate    DateTime?          @db.Date
+  /// Cache of `nextMaintenance()` (equipment-state.ts), recomputed under the row lock on every intervention write.
+  nextMaintenanceDate     DateTime?          @db.Date
+  condition               EquipmentCondition @default(BON)
+  retiredAt               DateTime?          @db.Date
+  note                    String?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  maintenances            Maintenance[]
+  breakdowns              Breakdown[]
+  tasks                   Task[]
+
+  @@unique([farmId, name])
+  @@index([farmId, condition])
+  @@index([farmId, nextMaintenanceDate])
+  @@index([siteId])
+  @@index([buildingId])
+}
+
+/// An intervention on a piece of equipment. Its cost is a finance expense (`Entretien`) read through the finance view, never a lot cost.
+model Maintenance {
+  id          String          @id @default(cuid())
+  farmId      String
+  farm        Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  /// READ BY FinanceLedgerView (equipment name and building of a maintenance expense).
+  equipmentId String
+  equipment   Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  kind        MaintenanceKind
+  /// READ BY FinanceLedgerView (date of the expense).
+  date        DateTime        @db.Date
+  /// READ BY FinanceLedgerView (label of the expense).
+  description String
+  performedBy String?
+  supplierId  String?
+  supplier    Supplier?       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  /// READ BY FinanceLedgerView (amount of the expense, when > 0).
+  cost        Decimal         @default(0) @db.Decimal(14, 2)
+  nextDate    DateTime?       @db.Date
+  createdById String
+  createdBy   User            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime        @default(now())
+  repairs     Breakdown?
+
+  @@index([farmId])
+  @@index([equipmentId, date])
+  @@index([supplierId])
+  @@index([createdById])
+}
+
+/// A declared failure; resolved by the corrective intervention that repairs it. One open breakdown per equipment (partial unique index in the migration).
+model Breakdown {
+  id           String       @id @default(cuid())
+  farmId       String
+  farm         Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  equipmentId  String
+  equipment    Equipment    @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  date         DateTime     @db.Date
+  description  String
+  reportedById String
+  reportedBy   User         @relation(fields: [reportedById], references: [id], onDelete: Restrict)
+  repairId     String?      @unique
+  repair       Maintenance? @relation(fields: [repairId], references: [id], onDelete: Restrict)
+  resolvedDate DateTime?    @db.Date
+  createdAt    DateTime     @default(now())
+
+  @@index([farmId])
+  @@index([equipmentId])
+  @@index([reportedById])
+}
+
+enum AlertLevel {
+  A_VOIR
+  URGENT
+}
+
+/// A user's « Masquer l'alerte »: a display preference of ONE user (never hides the alert for anyone else), no audit. `key` is the alert's stable key; `level` the level it had when hidden (it shows again when it gets worse or after `alertAckDays`).
+model AlertAck {
+  id             String     @id @default(cuid())
+  userId         String
+  user           User       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  key            String
+  level          AlertLevel
+  acknowledgedAt DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@unique([userId, key])
+  @@index([userId])
 }

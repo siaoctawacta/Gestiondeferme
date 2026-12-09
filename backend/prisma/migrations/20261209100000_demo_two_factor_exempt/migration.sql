@@ -1,0 +1,1 @@
+ALTER TABLE "User" ADD COLUMN "twoFactorExempt" BOOLEAN NOT NULL DEFAULT false;

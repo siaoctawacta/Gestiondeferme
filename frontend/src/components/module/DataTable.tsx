@@ -4,7 +4,8 @@ import { Link } from 'react-router';
 import { ChevronDown, ChevronUp, Pencil, QrCode, Trash2 } from 'lucide-react';
 import { Table, TD, TH, THead, TR } from '../ui/Table';
 import { Pill } from '../ui/Pill';
-import type { Column, StatusDef } from './types';
+import type { QrKind } from '../../lib/qr';
+import type { Column, RowGate, StatusDef } from './types';
 
 export interface SortState {
   key: string;
@@ -17,6 +18,8 @@ export interface TableAction<T> {
   label: string;
   icon: LucideIcon;
   visible?: (row: T) => boolean;
+  /** A reason keeps the button visible but disabled (a read-only list with a reason); `undefined` leaves it usable. */
+  disabled?: (row: T) => string | undefined;
   run: (row: T) => void;
 }
 
@@ -29,20 +32,39 @@ export interface DataTableProps<T extends { id: string }> {
   /** Only needed when a column is `sortable`. */
   sort?: SortState | null;
   onSort?: (key: string) => void;
-  detailPath?: (row: T) => string;
-  qr?: boolean;
+  /** `undefined` for a row without a page: its first cell is plain text. */
+  detailPath?: (row: T) => string | undefined;
+  /** The QR icon of a row: which kind of record it labels (`null` for a row without a QR) and what opens its dialog. */
+  qr?: { kindOf: (row: T) => QrKind | null; open: (row: T, kind: QrKind) => void };
   actions?: TableAction<T>[];
   /** Shown when there are no rows (default `Aucun enregistrement`). */
   emptyText?: string;
   onEdit?: (row: T) => void;
   onDelete?: (row: T) => void;
+  /** Per-row switches for the edit / delete buttons (default: shown on every row): `false` hides, a string disables with that tooltip. */
+  canEdit?: (row: T) => RowGate;
+  canDelete?: (row: T) => RowGate;
 }
 
 const ICON_BUTTON =
   'inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring';
 
-export const ActionButton = ({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) => (
-  <button type="button" aria-label={label} title={label} onClick={onClick} className={ICON_BUTTON}>
+/**
+ * An icon button. With `disabledReason` it stays visible but muted: `aria-disabled`, the reason as tooltip and no
+ * action on click. It is not the `disabled` attribute, so it keeps its place in the tab order and the tooltip
+ * stays reachable.
+ */
+export const ActionButton = ({
+  label, onClick, children, disabledReason,
+}: { label: string; onClick: () => void; children: ReactNode; disabledReason?: string }) => (
+  <button
+    type="button"
+    aria-label={label}
+    aria-disabled={disabledReason ? true : undefined}
+    title={disabledReason ?? label}
+    onClick={disabledReason ? undefined : onClick}
+    className={disabledReason ? `${ICON_BUTTON} cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground` : ICON_BUTTON}
+  >
     {children}
   </button>
 );
@@ -61,8 +83,11 @@ function cell<T extends { id: string }>(
 
 const SKELETON_ROWS = 5;
 
+const gate = <T,>(fn: ((row: T) => RowGate) | undefined, row: T): RowGate => fn?.(row) ?? true;
+const reason = (g: RowGate): string | undefined => (typeof g === 'string' ? g : undefined);
+
 export function DataTable<T extends { id: string }>({
-  columns, rows, loading, statuses, statusKey, sort, onSort, detailPath, qr, actions, emptyText = 'Aucun enregistrement', onEdit, onDelete,
+  columns, rows, loading, statuses, statusKey, sort, onSort, detailPath, qr, actions, emptyText = 'Aucun enregistrement', onEdit, onDelete, canEdit, canDelete,
 }: DataTableProps<T>) {
   const hasActions = Boolean(qr || (actions && actions.length > 0) || onEdit || onDelete);
   const span = columns.length + (hasActions ? 1 : 0);
@@ -70,7 +95,8 @@ export function DataTable<T extends { id: string }>({
   return (
     <Table>
       <THead>
-        <TR>
+        {/* The reference rules a line under the header too. */}
+        <TR className="border-b!">
           {columns.map((c) => {
             const active = sort?.key === c.key;
             return (
@@ -114,8 +140,8 @@ export function DataTable<T extends { id: string }>({
                 const content = cell(row, c, statuses, statusKey);
                 return (
                   <TD key={c.key} className={`${c.align === 'right' ? 'text-right' : ''} ${i === 0 ? 'font-semibold' : ''}`}>
-                    {i === 0 && detailPath ? (
-                      <Link to={detailPath(row)} className="hover:underline">{content}</Link>
+                    {i === 0 && detailPath?.(row) ? (
+                      <Link to={detailPath(row)!} className="hover:underline">{content}</Link>
                     ) : (
                       content
                     )}
@@ -124,24 +150,24 @@ export function DataTable<T extends { id: string }>({
               })}
               {hasActions && (
                 <TD>
-                  <div className="flex items-center justify-end">
+                  <div className="flex min-h-8 items-center justify-end">
                     {actions?.filter((a) => a.visible?.(row) ?? true).map((a) => (
-                      <ActionButton key={a.key} label={a.label} onClick={() => a.run(row)}>
+                      <ActionButton key={a.key} label={a.label} onClick={() => a.run(row)} disabledReason={a.disabled?.(row)}>
                         <a.icon aria-hidden className="size-4" />
                       </ActionButton>
                     ))}
-                    {qr && detailPath && (
-                      <Link to={detailPath(row)} aria-label="QR code" title="QR code" className={ICON_BUTTON}>
+                    {qr && qr.kindOf(row) && (
+                      <ActionButton label="QR code" onClick={() => qr.open(row, qr.kindOf(row)!)}>
                         <QrCode aria-hidden className="size-4" />
-                      </Link>
+                      </ActionButton>
                     )}
-                    {onEdit && (
-                      <ActionButton label="Modifier" onClick={() => onEdit(row)}>
+                    {onEdit && gate(canEdit, row) !== false && (
+                      <ActionButton label="Modifier" onClick={() => onEdit(row)} disabledReason={reason(gate(canEdit, row))}>
                         <Pencil aria-hidden className="size-4" />
                       </ActionButton>
                     )}
-                    {onDelete && (
-                      <ActionButton label="Supprimer" onClick={() => onDelete(row)}>
+                    {onDelete && gate(canDelete, row) !== false && (
+                      <ActionButton label="Supprimer" onClick={() => onDelete(row)} disabledReason={reason(gate(canDelete, row))}>
                         <Trash2 aria-hidden className="size-4" />
                       </ActionButton>
                     )}

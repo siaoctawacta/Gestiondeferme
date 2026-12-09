@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { RequestContext } from '../../access/decorators';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const LEGAL_FIELDS = ['name', 'address', 'nif', 'rccm'] as const;
@@ -8,7 +9,7 @@ type SettingValue = number | string | Legal;
 
 /** A whole number of days (or similar): 1, 2, 3... */
 const positiveInteger =
-  (label: string) =>
+  (label: string, max?: number) =>
   (value: unknown): number => {
     if (
       typeof value !== 'number' ||
@@ -18,6 +19,28 @@ const positiveInteger =
       throw new BadRequestException(
         `${label} doit être un nombre entier supérieur à 0`,
       );
+    }
+    if (max !== undefined && value > max) {
+      throw new BadRequestException(`${label} ne peut pas dépasser ${max}`);
+    }
+    return value;
+  };
+
+/** A whole number of days that may be 0 (0, 1, 2...). */
+const nonNegativeInteger =
+  (label: string, max?: number) =>
+  (value: unknown): number => {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 0
+    ) {
+      throw new BadRequestException(
+        `${label} doit être un nombre entier supérieur ou égal à 0`,
+      );
+    }
+    if (max !== undefined && value > max) {
+      throw new BadRequestException(`${label} ne peut pas dépasser ${max}`);
     }
     return value;
   };
@@ -97,15 +120,48 @@ const SETTINGS: Record<string, SettingDefinition> = {
     default: 7,
     parse: positiveInteger("Le délai d'alerte de mise bas"),
   },
+  vaccinationWarningDays: {
+    default: 3,
+    parse: positiveInteger("Le délai d'alerte de vaccination"),
+  },
+  maintenanceWarningDays: {
+    default: 0,
+    parse: nonNegativeInteger("Le délai d'alerte de maintenance", 365),
+  },
+  alertAckDays: {
+    default: 7,
+    parse: positiveInteger('Le délai de masquage des alertes', 365),
+  },
   gestationDays: {
     default: 114,
     parse: positiveInteger('La durée de gestation'),
+  },
+  invoiceDueDays: {
+    default: 15,
+    parse: positiveInteger("Le délai d'échéance des factures", 365),
+  },
+  eggsPerTray: {
+    default: 30,
+    parse: positiveInteger("Le nombre d'œufs par plateau", 1000),
   },
   legal: {
     default: { name: '', address: '', nif: '', rccm: '' },
     parse: legal,
   },
 };
+
+/** The part of the settings every role may read (`GET /settings/documents`). */
+export interface DocumentSettings {
+  legal: Legal;
+  invoiceDueDays: number;
+  eggsPerTray: number;
+}
+
+/** The settings the sales documents snapshot (days to pay an invoice, eggs in a tray). */
+export type SaleSetting = 'invoiceDueDays' | 'eggsPerTray';
+
+/** The whole-number settings `number()` reads. */
+export type NumberSetting = SaleSetting | 'maintenanceWarningDays';
 
 @Injectable()
 export class SettingsService {
@@ -123,6 +179,34 @@ export class SettingsService {
         (byKey.get(key) as SettingValue | undefined) ?? def.default,
       ]),
     );
+  }
+
+  /** One whole-number setting of the organisation (its stored value or the default); inside `tx` when given. */
+  async number(
+    organizationId: string,
+    key: NumberSetting,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const stored = await (tx ?? this.prisma).setting.findUnique({
+      where: { organizationId_key: { organizationId, key } },
+    });
+    return (
+      (stored?.value as number | undefined) ?? (SETTINGS[key].default as number)
+    );
+  }
+
+  /**
+   * What the print sheets of the sales documents show, for EVERY signed-in
+   * role (read-only, nothing else of the settings): the legal identity, the
+   * days to pay an invoice (the due-date hint) and the eggs of a tray.
+   */
+  async documents(ctx: RequestContext): Promise<DocumentSettings> {
+    const all = await this.getAll(ctx);
+    return {
+      legal: all.legal as Legal,
+      invoiceDueDays: all.invoiceDueDays as number,
+      eggsPerTray: all.eggsPerTray as number,
+    };
   }
 
   async set(

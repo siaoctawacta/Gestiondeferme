@@ -19,6 +19,8 @@ export interface SessionUser {
   email: string;
   role: string;
   twoFactorEnabled: boolean;
+  /** Sent by the API: the role demands a second factor and the account is not a demo one. */
+  twoFactorMandatory?: boolean;
 }
 
 export interface SessionPayload {
@@ -88,7 +90,9 @@ function send(
   { params, body, token }: { params?: Params; body?: unknown } & RequestOptions,
 ): Promise<Response> {
   const headers = new Headers();
-  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  // A FormData goes as is: the browser sets the multipart content type with its boundary.
+  const multipart = body instanceof FormData;
+  if (body !== undefined && !multipart) headers.set('Content-Type', 'application/json');
   const bearer = token ?? accessToken;
   if (bearer) headers.set('Authorization', `Bearer ${bearer}`);
   if (farmHeader) headers.set('X-Farm-Id', farmHeader);
@@ -96,7 +100,7 @@ function send(
     method,
     headers,
     credentials: 'include',
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
   }).catch(() => {
     throw new ApiError(0, UNREACHABLE);
   });
@@ -176,6 +180,22 @@ export function saveBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
+/** The filename of a `Content-Disposition: attachment; filename="…"` header, without any path part; null when none. */
+function announcedFilename(res: Response): string | null {
+  const header = res.headers.get('content-disposition') ?? '';
+  let name = /filename\*\s*=\s*utf-8'[^']*'([^;]+)/i.exec(header)?.[1];
+  if (name) {
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      name = undefined;
+    }
+  }
+  name ??= /filename\s*=\s*"?([^";]+)"?/i.exec(header)?.[1];
+  const base = name?.split(/[\\/]/).pop()?.trim();
+  return base || null;
+}
+
 export const api = {
   get: <T>(path: string, params?: Params, opts?: RequestOptions) =>
     request<T>('GET', path, { params, ...opts }),
@@ -184,10 +204,16 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body: body ?? {} }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body: body ?? {} }),
   del: <T = void>(path: string) => request<T>('DELETE', path),
+  /** Fetches a file with the session credentials (a proof photo to display). */
+  async blob(path: string, params?: Params): Promise<Blob> {
+    const res = await sendWithRetry('GET', path, { params });
+    if (!res.ok) throw await toError(res);
+    return res.blob();
+  },
   /** Fetches a file with the session credentials and hands it to the browser as a download. */
   async download(path: string, params: Params | undefined, filename: string): Promise<void> {
     const res = await sendWithRetry('GET', path, { params });
     if (!res.ok) throw await toError(res);
-    saveBlob(await res.blob(), filename);
+    saveBlob(await res.blob(), announcedFilename(res) ?? filename);
   },
 };

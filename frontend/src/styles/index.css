@@ -54,3 +54,30 @@
     letter-spacing: -0.02em;
   }
 }
+
+/* Printed pages (the sales and purchase sheets): a margin around the sheet. */
+@media print {
+  @page {
+    margin: 15mm;
+  }
+  /* A sheet printed from a list or a dialog (`PrintOverlay`): the app is hidden, the sheet is all that prints. */
+  body.print-overlay-active > #root {
+    display: none;
+  }
+}
+@media screen {
+  .print-overlay {
+    display: none;
+  }
+}
+
+/* The QR label sheet: A4 with no margin of its own, the labels' grid is centred by the sheet's padding. */
+@media print {
+  @page qr-labels {
+    size: A4 portrait;
+    margin: 0;
+  }
+  .qr-sheet {
+    page: qr-labels;
+  }
+}

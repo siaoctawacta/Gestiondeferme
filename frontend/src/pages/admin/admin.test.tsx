@@ -115,11 +115,18 @@ describe('Users page', () => {
     const edit = await screen.findByRole('dialog', { name: 'Modifier — Utilisateurs' });
     expect(within(edit).queryByLabelText('Mot de passe')).not.toBeInTheDocument();
     expect(within(edit).queryByLabelText('E-mail')).not.toBeInTheDocument();
+    // Saving without a change sends nothing and closes.
     await user.click(within(edit).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Modifier' }));
+    const again = await screen.findByRole('dialog', { name: 'Modifier — Utilisateurs' });
+    await user.clear(within(again).getByLabelText('Nom'));
+    await user.type(within(again).getByLabelText('Nom'), 'Koffi M.');
+    await user.click(within(again).getByRole('button', { name: 'Enregistrer' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
-      name: 'Koffi Mensah', role: 'RESP_AVICOLE', farmIds: ['f1', 'f2'], active: true,
-    });
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ name: 'Koffi M.' });
   });
 });
 
@@ -158,7 +165,8 @@ describe('Users page, farm assignment', () => {
 describe('Settings page', () => {
   const SETTINGS = {
     currency: 'FCFA', mortalityDailyPct: 0.5, mortalityCumulPct: 3, consumptionDeviationPct: 25,
-    expiryWarningDays: 30, farrowingWarningDays: 7, gestationDays: 114,
+    expiryWarningDays: 30, farrowingWarningDays: 7, vaccinationWarningDays: 3, gestationDays: 114,
+    alertAckDays: 7, maintenanceWarningDays: 0,
     legal: { name: 'AgriPilot SARL', address: 'Lomé', nif: '123', rccm: 'TG-LOM' },
   };
 
@@ -189,6 +197,58 @@ describe('Settings page', () => {
     expect(await within(card).findByText('La durée de gestation doit être un nombre supérieur à 0')).toBeInTheDocument();
   });
 
+  it('offers the vaccination threshold in the alert card, saves it, and no longer offers a biosecurity one', async () => {
+    mount(<Settings />, (c) => {
+      if (c.method === 'GET' && c.url === '/api/settings') return json(200, SETTINGS);
+      if (c.method === 'PUT') return json(200, {});
+      return undefined;
+    });
+    const card = (await screen.findByRole('heading', { name: "Seuils d'alerte" })).closest('form')!;
+    const days = within(card).getByLabelText('Alerte vaccination (jours avant)');
+    expect(days).toHaveValue(3);
+    expect(within(card).queryByLabelText(/biosécurité/i)).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.clear(days);
+    await user.type(days, '5');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    const puts = calls.filter((c) => c.method === 'PUT').map((c) => [c.url, c.body]);
+    expect(puts).toContainEqual(['/api/settings/vaccinationWarningDays', { value: 5 }]);
+    expect(puts.some(([url]) => /biosecurity/i.test(String(url)))).toBe(false);
+  });
+
+  it('offers the alert masking and maintenance notice settings in the alert card and checks their whole numbers', async () => {
+    mount(<Settings />, (c) => {
+      if (c.method === 'GET' && c.url === '/api/settings') return json(200, SETTINGS);
+      if (c.method === 'PUT') return json(200, {});
+      return undefined;
+    });
+    const card = (await screen.findByRole('heading', { name: "Seuils d'alerte" })).closest('form')!;
+    const ack = within(card).getByLabelText('Masquage des alertes (jours)');
+    const notice = within(card).getByLabelText('Préavis de maintenance (jours)');
+    expect(ack).toHaveValue(7);
+    expect(notice).toHaveValue(0);
+    const user = userEvent.setup();
+    await user.clear(ack);
+    await user.type(ack, '0');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(card).findByText('Le champ « Masquage des alertes (jours) » doit être un entier positif')).toBeInTheDocument();
+    await user.clear(ack);
+    await user.type(ack, '14');
+    await user.clear(notice);
+    await user.type(notice, '-1');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(card).findByText('Le champ « Préavis de maintenance (jours) » doit être un entier positif ou nul')).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    await user.clear(notice);
+    await user.type(notice, '3');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    const puts = calls.filter((c) => c.method === 'PUT').map((c) => [c.url, c.body]);
+    expect(puts).toContainEqual(['/api/settings/alertAckDays', { value: 14 }]);
+    expect(puts).toContainEqual(['/api/settings/maintenanceWarningDays', { value: 3 }]);
+  });
+
   it('does not send a cleared number field as 0', async () => {
     mount(<Settings />, (c) => {
       if (c.method === 'GET' && c.url === '/api/settings') return json(200, SETTINGS);
@@ -201,6 +261,41 @@ describe('Settings page', () => {
     await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
     expect(await within(card).findByText(/Durée de gestation \(jours\) » est requis/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('offers the two sales settings in their own card, saves them as numbers and refuses what is not a positive integer', async () => {
+    mount(<Settings />, (c) => {
+      if (c.method === 'GET' && c.url === '/api/settings') return json(200, { ...SETTINGS, invoiceDueDays: 15, eggsPerTray: 30 });
+      if (c.method === 'PUT') return json(200, {});
+      return undefined;
+    });
+    const card = (await screen.findByRole('heading', { name: 'Ventes' })).closest('form')!;
+    const days = within(card).getByLabelText('Échéance des factures (jours)');
+    const tray = within(card).getByLabelText('Œufs par plateau');
+    expect(days).toHaveValue(15);
+    expect(tray).toHaveValue(30);
+    const user = userEvent.setup();
+
+    await user.clear(tray);
+    await user.type(tray, '0');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(card).findByText('Le champ « Œufs par plateau » doit être un entier positif')).toBeInTheDocument();
+    await user.clear(tray);
+    await user.type(tray, '12.5');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(card).findByText('Le champ « Œufs par plateau » doit être un entier positif')).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+
+    await user.clear(tray);
+    await user.type(tray, '12');
+    await user.clear(days);
+    await user.type(days, '30');
+    await user.click(within(card).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(card).findByText('Paramètres enregistrés')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.url, c.body])).toEqual([
+      ['/api/settings/invoiceDueDays', { value: 30 }],
+      ['/api/settings/eggsPerTray', { value: 12 }],
+    ]);
   });
 
   it('sends the legal fields as one object', async () => {

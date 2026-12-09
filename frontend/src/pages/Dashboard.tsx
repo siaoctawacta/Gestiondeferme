@@ -1,10 +1,14 @@
-import { lazy, Suspense } from 'react';
-import { Link } from 'react-router';
+import { Suspense, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Bird, Egg, PiggyBank, Plus, Skull } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatNumber } from '../lib/format';
 import { rateOrDash, type DashboardDto } from '../lib/dashboard';
-import { useFarmQuery } from '../lib/query';
+import { farmKey, useFarmQuery } from '../lib/query';
+import { MODULES } from '../modules/registry';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { lazyRetry } from '../components/lazyRetry';
 import { ErrorRetry } from '../components/module/ErrorRetry';
 import { errorMessage } from '../components/module/errorMessage';
 import { PageHeader } from '../components/module/PageHeader';
@@ -18,8 +22,8 @@ import { Skeleton } from './PageParts';
 
 // The chart components pull in Recharts: load them on demand so the login page and the
 // other screens do not download the chart library.
-const EggChart = lazy(() => import('./dashboard/EggChart').then((m) => ({ default: m.EggChart })));
-const RevenueBars = lazy(() => import('./dashboard/RevenueBars').then((m) => ({ default: m.RevenueBars })));
+const EggChart = lazyRetry(() => import('./dashboard/EggChart').then((m) => ({ default: m.EggChart })));
+const RevenueBars = lazyRetry(() => import('./dashboard/RevenueBars').then((m) => ({ default: m.RevenueBars })));
 
 function DashboardSkeleton() {
   return (
@@ -42,6 +46,12 @@ function DashboardSkeleton() {
 export default function Dashboard() {
   const query = useFarmQuery<DashboardDto>(['dashboard'], () => api.get<DashboardDto>('/dashboard'));
   const d = query.data;
+  const { can, farmId } = useAuth();
+  const queryClient = useQueryClient();
+  const [newTask, setNewTask] = useState(false);
+  // The generated dialog of the tasks module; a task is a farm record, so not under "all farms".
+  const TaskForm = MODULES.taches?.form;
+  const canCreateTask = TaskForm !== undefined && can('taches', 'create') && farmId !== 'all';
   // The header (which also sets the title) only renders once the data is in.
   useDocumentTitle('Tableau de bord');
 
@@ -67,13 +77,16 @@ export default function Dashboard() {
                     En attente <b>{d.tasks.pending}</b>
                   </span>
                 </div>
-                <Link
-                  to="/m/taches"
-                  className="inline-flex h-[38px] items-center gap-2 rounded-full bg-ink px-4 text-sm font-medium text-ink-foreground transition-colors hover:bg-ink-soft"
-                >
-                  <Plus aria-hidden className="size-4" />
-                  Nouvelle tâche
-                </Link>
+                {canCreateTask && (
+                  <button
+                    type="button"
+                    onClick={() => setNewTask(true)}
+                    className="inline-flex h-[38px] items-center gap-2 rounded-full bg-ink px-4 text-sm font-medium text-ink-foreground transition-colors hover:bg-ink-soft"
+                  >
+                    <Plus aria-hidden className="size-4" />
+                    Nouvelle tâche
+                  </button>
+                )}
               </>
             }
           />
@@ -86,23 +99,45 @@ export default function Dashboard() {
               <KpiCard label="Mortalité lots" icon={Skull} value={rateOrDash(d.kpis.mortalityRate)} sub="Lots avicoles en cours" />
             </div>
 
+            {/* Without the profitability card (no finance access) the egg chart takes its place: no hole. */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <Suspense fallback={<Skeleton className="h-[340px] lg:col-span-2" />}>
-                <EggChart series={d.eggSeries} />
-              </Suspense>
-              <ProfitCard profit={d.profitability} />
+              <div data-testid="egg-chart-cell" className={d.profitability ? 'lg:col-span-2' : 'sm:col-span-2 lg:col-span-3'}>
+                <ErrorBoundary>
+                  <Suspense fallback={<Skeleton className="h-[340px]" />}>
+                    <EggChart series={d.eggSeries} />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+              {d.profitability && <ProfitCard profit={d.profitability} />}
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {/* Without the revenue chart the two remaining cards share the row. */}
+            <div
+              data-testid="farm-alerts-row"
+              className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${d.revenueVsExpenses ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}
+            >
               <FarmTile activeBuildings={d.activeBuildings} feedDistributedKg={d.feedDistributedKg} waterConsumedL={d.waterConsumedL} />
-              <Suspense fallback={<Skeleton className="h-full min-h-[300px]" />}>
-                <RevenueBars rows={d.revenueVsExpenses} />
-              </Suspense>
+              {d.revenueVsExpenses && (
+                <ErrorBoundary>
+                  <Suspense fallback={<Skeleton className="h-full min-h-[300px]" />}>
+                    <RevenueBars rows={d.revenueVsExpenses} />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
               <AlertsCard alerts={d.alerts} />
             </div>
 
             <TasksCard tasks={d.upcomingTasks} />
           </div>
+          {newTask && TaskForm && (
+            <TaskForm
+              onClose={() => setNewTask(false)}
+              onSaved={() => {
+                setNewTask(false);
+                void queryClient.invalidateQueries({ queryKey: farmKey(farmId) });
+              }}
+            />
+          )}
         </>
       )}
     </div>

@@ -2,7 +2,7 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import type { Request, Response } from 'express';
 import { signAccessToken } from '../access/access-token';
-import { MANDATORY_2FA_ROLES, type Role } from '../access/roles';
+import { mustHaveTwoFactor, type Role } from '../access/roles';
 import { PrismaService } from '../prisma/prisma.service';
 
 export const REFRESH_COOKIE = 'ap_refresh';
@@ -17,6 +17,7 @@ export interface SessionUser {
   role: Role;
   organizationId: string;
   totpEnabledAt: Date | null;
+  twoFactorExempt?: boolean;
 }
 
 export interface SessionUserView {
@@ -39,7 +40,7 @@ export function toUserView(user: SessionUser): SessionUserView {
     email: user.email,
     role: user.role,
     twoFactorEnabled: user.totpEnabledAt !== null,
-    twoFactorMandatory: MANDATORY_2FA_ROLES.includes(user.role),
+    twoFactorMandatory: mustHaveTwoFactor(user),
   };
 }
 
